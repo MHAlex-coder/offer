@@ -1,0 +1,207 @@
+import { useMemo, useState } from 'react';
+import { aggregateArticles, filterRows, isManualTime, matchesSearch, rowPriced } from '../lib/calc.js';
+import { exportArticleList } from '../lib/exporters.js';
+import { fmtKr, fmtNum, naturalCompare } from '../lib/utils.js';
+import { Badge, CabinetFilter, NumberInput, SortHeader, Toggle } from './common.jsx';
+
+const SORTERS = {
+  artNo: (a) => a.artNo || a.type,
+  manufacturer: (a) => a.manufacturer,
+  description: (a) => a.description,
+  qty: (a) => a.qty,
+  cabinets: (a) => a.cabinetCount,
+  price: (a, p) => p[a.key]?.price ?? -1,
+  total: (a, p) => (p[a.key]?.price ?? 0) * a.qty,
+};
+
+/** Grossistlistan: alla artiklar sammanslagna med totalt antal över valda skåp. */
+export default function ArticlesView({ project, prices, setPrice, minuteOverrides, setMinuteOverride, settings, notify }) {
+  const rows = project.rows;
+  const [fA, setFA] = useState([]);
+  const [fB, setFB] = useState([]);
+  const [q, setQ] = useState('');
+  const [includeCal, setIncludeCal] = useState(false);
+  const [includeNA, setIncludeNA] = useState(settings.includeNA);
+  const [onlyMissing, setOnlyMissing] = useState(false);
+  const [sort, setSort] = useState({ key: 'manufacturer', dir: 1 });
+  const manualTime = isManualTime(settings);
+
+  const articles = useMemo(() => {
+    const selected = filterRows(rows, fA, fB);
+    let list = aggregateArticles(selected, settings, { includeCal, includeNA, splitCal: true });
+    if (q) list = list.filter((a) => matchesSearch(a, q) || a.names.some((n) => n.toLowerCase().includes(q.toLowerCase())));
+    if (onlyMissing) list = list.filter((a) => prices[a.key] == null && rowPriced(a, settings));
+    const get = SORTERS[sort.key];
+    return list.sort((x, y) => {
+      const vx = get(x, prices);
+      const vy = get(y, prices);
+      // Tomma värden hamnar alltid sist.
+      if (!vx && vx !== 0 && (vy || vy === 0)) return 1;
+      if (!vy && vy !== 0 && (vx || vx === 0)) return -1;
+      const c = typeof vx === 'number' && typeof vy === 'number' ? vx - vy : naturalCompare(vx, vy);
+      return (c || naturalCompare(x.artNo, y.artNo)) * sort.dir;
+    });
+  }, [rows, fA, fB, q, includeCal, includeNA, onlyMissing, sort, prices, settings]);
+
+  const totals = useMemo(() => {
+    let value = 0;
+    let missing = 0;
+    for (const a of articles) {
+      const p = prices[a.key]?.price;
+      if (!rowPriced(a, settings)) continue;
+      if (p == null) missing++;
+      else value += p * a.qty;
+    }
+    return { value, missing, rowsCollapsed: articles.reduce((s, a) => s + a.rowCount, 0) };
+  }, [articles, prices, settings]);
+
+  return (
+    <div className="stack">
+      <section className="card">
+        <div className="card-head">
+          <div>
+            <h2>Artikellista till grossist</h2>
+            <p className="muted small">
+              {fmtNum(totals.rowsCollapsed)} rader i underlaget har slagits ihop till <strong>{fmtNum(articles.length)} artiklar</strong>. Antal i
+              exporten avrundas uppåt till hela styck.
+            </p>
+          </div>
+          <button
+            className="btn primary"
+            disabled={!articles.length}
+            onClick={() => {
+              exportArticleList(articles, prices, project.fileName.replace(/\.[^.]+$/, ''));
+              notify(`Exporterade ${articles.length} artiklar till Excel`);
+            }}
+          >
+            Exportera till Excel
+          </button>
+        </div>
+        <CabinetFilter rows={rows} fA={fA} fB={fB} setFA={setFA} setFB={setFB}>
+          <label className="field grow">
+            <span className="field-label">Sök</span>
+            <input className="input" placeholder="Artikelnr, tillverkare, beskrivning, namn…" value={q} onChange={(e) => setQ(e.target.value)} />
+          </label>
+        </CabinetFilter>
+        <div className="toggles">
+          <Toggle checked={includeCal} onChange={setIncludeCal}>
+            Visa material som CAL levererar
+          </Toggle>
+          <Toggle checked={includeNA} onChange={setIncludeNA}>
+            Visa N/A för panelbyggare
+          </Toggle>
+          <Toggle checked={onlyMissing} onChange={setOnlyMissing}>
+            Bara artiklar utan pris
+          </Toggle>
+        </div>
+      </section>
+
+      <section className="card flush">
+        <div className="table-wrap tall">
+          <table className="table">
+            <thead>
+              <tr>
+                <SortHeader id="artNo" sort={sort} setSort={setSort}>
+                  Artikelnr / typ
+                </SortHeader>
+                <SortHeader id="manufacturer" sort={sort} setSort={setSort}>
+                  Tillverkare
+                </SortHeader>
+                <SortHeader id="description" sort={sort} setSort={setSort}>
+                  Beskrivning
+                </SortHeader>
+                <SortHeader id="qty" sort={sort} setSort={setSort} className="num">
+                  Antal
+                </SortHeader>
+                <SortHeader id="cabinets" sort={sort} setSort={setSort} className="num">
+                  Skåp
+                </SortHeader>
+                <SortHeader id="price" sort={sort} setSort={setSort} className="num">
+                  Pris/st
+                </SortHeader>
+                <SortHeader id="total" sort={sort} setSort={setSort} className="num">
+                  Summa
+                </SortHeader>
+                {!manualTime && (
+                  <th className="num" title="Egen monteringstid per styck. Tomt = standardtiden.">
+                    Min/st
+                  </th>
+                )}
+              </tr>
+            </thead>
+            <tbody>
+              {articles.map((a) => {
+                const price = prices[a.key];
+                const priced = rowPriced(a, settings);
+                return (
+                  <tr key={a.groupKey}>
+                    <td>
+                      <div className="mono">{a.artNo || <span className="muted">(saknar artikelnr)</span>}</div>
+                      {a.type && a.type !== a.artNo && <div className="muted small">{a.type}</div>}
+                      {!a.artNo && a.names.length > 0 && (
+                        <div className="muted small" title={a.cabinetList.join(', ')}>
+                          {[...new Set(a.names)].slice(0, 4).join(', ')} i {a.cabinetList.slice(0, 2).join(', ')}
+                          {a.cabinetList.length > 2 ? ' …' : ''}
+                        </div>
+                      )}
+                    </td>
+                    <td>{a.manufacturer}</td>
+                    <td className="desc">
+                      {a.description}
+                      <div className="badges">
+                        {a.calDelivery && <Badge kind="info" title="Levereras av CAL">CAL levererar</Badge>}
+                        {a.na && <Badge kind="muted">N/A panelbyggare</Badge>}
+                        {a.unknownQty && <Badge kind="warn" title="Antal ”-” i underlaget">antal ”-”</Badge>}
+                      </div>
+                    </td>
+                    <td className="num">
+                      <strong>{fmtNum(a.orderQty)}</strong>
+                      {a.qty !== a.orderQty && <div className="muted small">behov {fmtNum(a.qty, 2)}</div>}
+                    </td>
+                    <td className="num" title={a.cabinetList.join(', ')}>
+                      {a.cabinetCount}
+                    </td>
+                    <td className="num">
+                      <NumberInput
+                        value={price?.price ?? null}
+                        onCommit={(v) => setPrice(a.key, v)}
+                        placeholder={priced ? '–' : '0'}
+                        className={`w-price ${price == null && priced ? 'is-missing' : ''}`}
+                        ariaLabel={`Pris för ${a.artNo}`}
+                        title={price ? `Källa: ${price.source}${price.updatedAt ? ` · ${new Date(price.updatedAt).toLocaleDateString('sv-SE')}` : ''}` : ''}
+                      />
+                    </td>
+                    <td className="num">{price ? fmtKr(price.price * a.qty) : ''}</td>
+                    {!manualTime && (
+                      <td className="num">
+                        <NumberInput
+                          value={minuteOverrides[a.key] ?? null}
+                          onCommit={(v) => setMinuteOverride(a.key, v)}
+                          placeholder={fmtNum(settings.minutesPerComponent)}
+                          className="w-min"
+                          ariaLabel={`Minuter per styck för ${a.artNo}`}
+                        />
+                      </td>
+                    )}
+                  </tr>
+                );
+              })}
+            </tbody>
+            <tfoot>
+              <tr>
+                <td colSpan={6}>
+                  {fmtNum(articles.length)} artiklar
+                  {totals.missing > 0 && <span className="warn-text"> · {totals.missing} saknar pris</span>}
+                </td>
+                <td className="num">
+                  <strong>{fmtKr(totals.value)}</strong>
+                </td>
+                {!manualTime && <td />}
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      </section>
+    </div>
+  );
+}
