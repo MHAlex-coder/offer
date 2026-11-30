@@ -1,12 +1,25 @@
 import { Fragment, useMemo, useState } from 'react';
-import { aggregateArticles, calcRows, isManualTime, priceUp, rowIncluded, rowPriced, rowQty } from '../lib/calc.js';
+import {
+  aggregateArticles,
+  calcRows,
+  EXCLUSION_HINT,
+  EXCLUSION_TEXT,
+  exclusionCounts,
+  isManualTime,
+  priceExclusion,
+  priceUp,
+  rowQty,
+} from '../lib/calc.js';
 import { formatRowRanges } from '../lib/components.js';
 import { exportQuote } from '../lib/exporters.js';
-import { fmtHours, fmtKr, fmtKr2, fmtNum, fmtPct, naturalCompare, todayStr } from '../lib/utils.js';
-import { Badge, EmptyState, NumberInput } from './common.jsx';
+import { articlesText, fmtHours, fmtKr, fmtKr2, fmtNum, fmtPct, naturalCompare, todayStr } from '../lib/utils.js';
+import { Badge, EmptyState, NumberInput, Toggle } from './common.jsx';
+import { Modal } from './WorkFile.jsx';
 
-export default function QuoteView({ items, setItems, ctx, settings, meta, setMeta, goTo, notify }) {
+export default function QuoteView({ items, setItems, ctx, settings, meta, setMeta, goTo, notify, setPrice, dirty, onSaveWork }) {
   const [open, setOpen] = useState(() => new Set());
+  const [confirmClear, setConfirmClear] = useState(false);
+  const [clearMeta, setClearMeta] = useState(false);
 
   const computed = useMemo(
     () => items.map((it) => ({ ...it, calc: priceUp(calcRows(it.rows, ctx), settings, { multiplier: it.qty, hours: it.hours }) })),
@@ -72,6 +85,16 @@ export default function QuoteView({ items, setItems, ctx, settings, meta, setMet
         <div className="card-head">
           <h2>Offert</h2>
           <div className="btn-row no-print">
+            <button
+              className="btn ghost danger"
+              onClick={() => {
+                setClearMeta(false);
+                setConfirmClear(true);
+              }}
+              title="Ta bort alla skåp från offerten"
+            >
+              Töm offerten
+            </button>
             <button className="btn ghost" disabled={noneSelected} onClick={() => window.print()}>
               Skriv ut / PDF
             </button>
@@ -111,10 +134,12 @@ export default function QuoteView({ items, setItems, ctx, settings, meta, setMet
         )}
         {totals.missing > 0 && (
           <div className="alert warn small no-print">
-            Det finns artiklar utan pris i offerten. De räknas som 0 kr tills du lägger in ett pris.{' '}
+            Det finns artiklar utan pris i offerten. De räknas som 0 kr tills du lägger in ett pris. Öppna skåpet med ▸ och skriv in priset
+            direkt i kolumnen Pris/st, eller{' '}
             <button className="link" onClick={() => goTo('prices')}>
-              Läs in priser
+              läs in priser
             </button>
+            .
           </div>
         )}
         <p className="muted small no-print">
@@ -181,16 +206,33 @@ export default function QuoteView({ items, setItems, ctx, settings, meta, setMet
                       />
                     </td>
                     <td>
-                      <div className="row-gap">
+                      <div className="row-gap item-title">
                         <button className="icon-btn no-print" onClick={() => toggle(it.id)} aria-label="Visa innehåll" title="Visa innehåll">
                           {open.has(it.id) ? '▾' : '▸'}
                         </button>
-                        <input className="input name-input" value={it.name} onChange={(e) => update(it.id, { name: e.target.value })} aria-label="Skåpets namn" />
-                        <span className="print-only">{it.name}</span>
+                        <input
+                          className="input name-input"
+                          value={it.name}
+                          onChange={(e) => update(it.id, { name: e.target.value })}
+                          aria-label="Skåpets namn"
+                          title="Skåpets namn, t.ex. placering (=A10+A1)"
+                        />
+                        <input
+                          className="input desc-input"
+                          value={it.description || ''}
+                          onChange={(e) => update(it.id, { description: e.target.value })}
+                          placeholder="Skriv benämning i offerten…"
+                          aria-label={`Benämning i offerten för ${it.name}`}
+                          title="Benämning som visas i offerten, utskriften och Excel-exporten"
+                        />
+                        <span className="print-only">
+                          {it.name}
+                          {it.description && <span className="print-desc"> – {it.description}</span>}
+                        </span>
                       </div>
                       {it.calc.hoursMissing && <div className="small warn-text indent no-print">Timmar saknas</div>}
                       {it.calc.missing.size > 0 && (
-                        <div className="small warn-text indent no-print">{it.calc.missing.size} artiklar saknar pris</div>
+                        <div className="small warn-text indent no-print">{articlesText(it.calc.missing.size)} saknar pris</div>
                       )}
                     </td>
                     <td className="num">
@@ -240,7 +282,7 @@ export default function QuoteView({ items, setItems, ctx, settings, meta, setMet
                   {open.has(it.id) && (
                     <tr className={`detail-row ${it.print === false ? 'no-print' : ''}`}>
                       <td colSpan={10}>
-                        <ItemDetails item={it} ctx={ctx} settings={settings} />
+                        <ItemDetails item={it} ctx={ctx} settings={settings} setPrice={setPrice} />
                       </td>
                     </tr>
                   )}
@@ -280,17 +322,51 @@ export default function QuoteView({ items, setItems, ctx, settings, meta, setMet
           <span className="field-label">Kommentar / villkor</span>
           <textarea className="input" rows={3} value={meta.note} onChange={(e) => setMeta((m) => ({ ...m, note: e.target.value }))} placeholder="T.ex. leveranstid, giltighetstid, undantag…" />
         </label>
-        <div className="btn-row no-print">
-          <button
-            className="link danger small"
-            onClick={() => {
-              if (window.confirm('Ta bort alla skåp från offerten?')) setItems([]);
-            }}
-          >
-            Töm offerten
-          </button>
-        </div>
       </section>
+
+      {confirmClear && (
+        <Modal
+          title="Töm offerten"
+          onClose={() => setConfirmClear(false)}
+          actions={
+            <>
+              <button className="btn ghost" onClick={() => setConfirmClear(false)}>
+                Avbryt
+              </button>
+              <button
+                className="btn danger solid"
+                onClick={() => {
+                  const n = items.length;
+                  setItems([]);
+                  if (clearMeta) setMeta({ number: '', customer: '', project: '', note: '' });
+                  setOpen(new Set());
+                  setConfirmClear(false);
+                  notify(`Offerten är tömd – ${n} skåp borttagna${clearMeta ? ' och offertuppgifterna rensade' : ''}`);
+                }}
+              >
+                Töm offerten
+              </button>
+            </>
+          }
+        >
+          <p>
+            Alla <strong>{items.length} skåp</strong> tas bort från offerten. Underlaget, priserna och kalkylinställningarna påverkas inte, så du
+            kan generera nya skåp direkt.
+          </p>
+          <Toggle checked={clearMeta} onChange={setClearMeta}>
+            Töm även offertnummer, kund, projekt och kommentar
+          </Toggle>
+          {dirty && onSaveWork && (
+            <div className="alert warn small">
+              Arbetet har ändringar som inte är sparade till fil.{' '}
+              <button className="link" onClick={onSaveWork}>
+                Spara arbetet först
+              </button>{' '}
+              om du vill kunna gå tillbaka till den här offerten.
+            </div>
+          )}
+        </Modal>
+      )}
     </div>
   );
 }
@@ -300,12 +376,17 @@ function shorten(text, max = 90) {
 }
 
 /** Innehållet i ett genererat skåp: sammanslaget per artikel eller rad för rad som i Excel. */
-function ItemDetails({ item, ctx, settings }) {
+function ItemDetails({ item, ctx, settings, setPrice }) {
   const [mode, setMode] = useState('articles');
+  // Alla rader visas – de som inte ingår i offertpriset (CAL levererar / N/A) sist och utgråade.
   const arts = useMemo(
     () =>
-      aggregateArticles(item.rows, settings, { splitCal: true }).sort(
-        (x, y) => naturalCompare(x.manufacturer, y.manufacturer) || naturalCompare(x.artNo, y.artNo),
+      aggregateArticles(item.rows, settings, { includeNA: true }).sort(
+        (x, y) =>
+          (!!x.exclusion === !!y.exclusion ? 0 : x.exclusion ? 1 : -1) ||
+          naturalCompare(x.exclusion || '', y.exclusion || '') ||
+          naturalCompare(x.manufacturer, y.manufacturer) ||
+          naturalCompare(x.artNo, y.artNo),
       ),
     [item.rows, settings],
   );
@@ -313,27 +394,71 @@ function ItemDetails({ item, ctx, settings }) {
   const hasRowNumbers = item.rows.some((r) => r.excelRow);
 
   const stats = useMemo(() => {
-    const included = item.rows.filter((r) => rowIncluded(r, settings));
+    const c = exclusionCounts(item.rows, settings);
     return {
+      ...c,
       total: item.rows.length,
-      included: included.length,
-      na: item.rows.length - included.length,
-      cal: included.filter((r) => r.calDelivery).length,
+      excluded: c.cal + c.na,
       ranges: formatRowRanges(item.rows.map((r) => r.excelRow)),
-      qty: included.reduce((sum, r) => sum + rowQty(r, settings), 0),
+      qty: item.rows.reduce((sum, r) => sum + rowQty(r, settings), 0),
     };
   }, [item.rows, settings]);
+  const firstExcludedArt = arts.findIndex((a) => a.exclusion);
+  const excludedArts = firstExcludedArt < 0 ? 0 : arts.length - firstExcludedArt;
+  const excludedText = [stats.na > 0 && `${stats.na} N/A för panelbyggare`, stats.cal > 0 && `${stats.cal} levereras av CAL`]
+    .filter(Boolean)
+    .join(', ');
 
-  const priceCells = (key, calDelivery, qty) => {
-    const priced = rowPriced({ calDelivery }, settings);
-    const p = ctx.prices[key]?.price;
+  // Pris/st kan skrivas in direkt. Priset sparas i prislistan och gäller artikeln i alla skåp.
+  const priceCells = (key, exclusion, qty, label) => {
+    if (exclusion) {
+      return (
+        <>
+          <td className="num small muted" title={EXCLUSION_HINT[exclusion]}>
+            ingår ej
+          </td>
+          <td />
+        </>
+      );
+    }
+    const entry = ctx.prices[key];
+    const p = entry?.price;
     return (
       <>
-        <td className="num small">{!priced ? <span className="muted">CAL</span> : p != null ? fmtKr2(p) : <span className="warn-text">saknas</span>}</td>
-        <td className="num small">{priced && p != null ? fmtKr(p * qty) : ''}</td>
+        <td className="num small">
+          <NumberInput
+            value={p ?? null}
+            onCommit={(v) => setPrice(key, v)}
+            placeholder="–"
+            className={`w-price ${p == null ? 'is-missing' : ''}`}
+            ariaLabel={`Pris per styck för ${label}`}
+            title={
+              entry
+                ? `Källa: ${entry.source}${entry.updatedAt ? ` · ${new Date(entry.updatedAt).toLocaleDateString('sv-SE')}` : ''}`
+                : 'Skriv in pris per styck. Enter går till nästa pris.'
+            }
+          />
+          <span className="print-only">{p != null ? fmtKr2(p) : '–'}</span>
+        </td>
+        <td className="num small">{p != null ? fmtKr(p * qty) : ''}</td>
       </>
     );
   };
+
+  // Enter i ett prisfält sparar och hoppar till nästa prisfält i tabellen.
+  const focusNextPrice = (e) => {
+    if (e.key !== 'Enter' || !e.target.matches?.('input.w-price')) return;
+    const all = [...e.currentTarget.querySelectorAll('input.w-price')];
+    const next = all[all.indexOf(e.target) + 1];
+    if (next) setTimeout(() => next.focus(), 0);
+  };
+
+  const exclusionBadge = (exclusion) =>
+    exclusion && (
+      <Badge kind={exclusion === 'cal' ? 'info' : 'muted'} title={EXCLUSION_HINT[exclusion]}>
+        {EXCLUSION_TEXT[exclusion]}
+      </Badge>
+    );
 
   return (
     <div className="details">
@@ -342,13 +467,19 @@ function ItemDetails({ item, ctx, settings }) {
           <strong>{stats.total} rader i underlaget</strong>
           {hasRowNumbers && <span className="muted" title={`Excel-rad ${stats.ranges}`}> (Excel-rad {shorten(stats.ranges)})</span>}
           {' · '}
-          {stats.included} ingår i kalkylen
-          {stats.na > 0 && <span className="muted"> · {stats.na} N/A borttagna</span>}
-          {stats.cal > 0 && <span className="muted"> · {stats.cal} levereras av CAL</span>}
-          {' · '}sammanslaget till {arts.length} artiklar
+          {stats.priced} i offertpriset
+          {stats.excluded > 0 && (
+            <span className="muted">
+              {' '}
+              · {stats.excluded} ingår ej ({excludedText})
+            </span>
+          )}
+          {' · '}sammanslaget till {arts.length - excludedArts} artiklar
+          {excludedArts > 0 && <span className="muted"> + {excludedArts} som ingår ej</span>}
           <div className="muted">
             Skapat {new Date(item.createdAt).toLocaleString('sv-SE')}
-            {item.sourceFile ? ` från ${item.sourceFile}` : ''}.
+            {item.sourceFile ? ` från ${item.sourceFile}` : ''}. Pris/st kan skrivas in direkt – priset sparas i prislistan och gäller artikeln i
+            alla skåp.
           </div>
         </div>
         <div className="segmented" role="group" aria-label="Visning">
@@ -368,7 +499,7 @@ function ItemDetails({ item, ctx, settings }) {
       )}
 
       {mode === 'articles' ? (
-        <table className="table compact">
+        <table className="table compact" onKeyDown={focusNextPrice}>
           <thead>
             <tr>
               <th className="num">#</th>
@@ -383,27 +514,43 @@ function ItemDetails({ item, ctx, settings }) {
           </thead>
           <tbody>
             {arts.map((a, i) => (
-              <tr key={a.groupKey}>
-                <td className="num small muted">{i + 1}</td>
-                <td className="mono small">{a.artNo || a.type}</td>
-                <td className="small">{a.manufacturer}</td>
-                <td className="desc small">
-                  {a.description} {a.calDelivery && <Badge kind="info">CAL levererar</Badge>}
-                </td>
-                <td className="small mono nowrap" title={`${a.rowCount} rader: ${formatRowRanges(a.excelRows)}`}>
-                  {a.excelRows.length ? shorten(formatRowRanges(a.excelRows), 24) : '–'}
-                  {a.rowCount > 1 && <span className="muted"> ({a.rowCount})</span>}
-                </td>
-                <td className="num small">{fmtNum(a.qty, 2)}</td>
-                {priceCells(a.key, a.calDelivery, a.qty)}
-              </tr>
+              <Fragment key={a.groupKey}>
+                {i === firstExcludedArt && (
+                  <tr className="group-sep">
+                    <td colSpan={8}>
+                      Ingår ej i offertpriset ({excludedArts} artiklar, {stats.excluded} rader) – räknas inte som ”saknar pris”.
+                      {stats.cal > 0 && ' CAL levererar materialet, men monteringstiden räknas.'}
+                    </td>
+                  </tr>
+                )}
+                <tr className={a.exclusion ? 'is-excluded' : ''} title={a.exclusion ? EXCLUSION_HINT[a.exclusion] : undefined}>
+                  <td className="num small muted">{i + 1}</td>
+                  <td className="mono small">{a.artNo || a.type}</td>
+                  <td className="small">{a.manufacturer}</td>
+                  <td className="desc small">
+                    {a.description} {exclusionBadge(a.exclusion)}
+                  </td>
+                  <td className="small mono nowrap" title={`${a.rowCount} rader: ${formatRowRanges(a.excelRows)}`}>
+                    {a.excelRows.length ? shorten(formatRowRanges(a.excelRows), 24) : '–'}
+                    {a.rowCount > 1 && <span className="muted"> ({a.rowCount})</span>}
+                  </td>
+                  <td className="num small">{fmtNum(a.qty, 2)}</td>
+                  {priceCells(a.key, a.exclusion, a.qty, a.artNo || a.type)}
+                </tr>
+              </Fragment>
             ))}
           </tbody>
           <tfoot>
             <tr>
               <td />
               <td colSpan={3} className="small">
-                {arts.length} artiklar
+                {arts.length} artikelrader
+                {excludedArts > 0 && (
+                  <span className="muted">
+                    {' '}
+                    ({arts.length - excludedArts} i offertpriset, {excludedArts} ingår ej)
+                  </span>
+                )}
               </td>
               <td className="small">{arts.reduce((s, a) => s + a.rowCount, 0)} rader</td>
               <td className="num small">{fmtNum(stats.qty, 2)}</td>
@@ -412,7 +559,7 @@ function ItemDetails({ item, ctx, settings }) {
           </tfoot>
         </table>
       ) : (
-        <table className="table compact">
+        <table className="table compact" onKeyDown={focusNextPrice}>
           <thead>
             <tr>
               <th className="num">#</th>
@@ -429,10 +576,10 @@ function ItemDetails({ item, ctx, settings }) {
           </thead>
           <tbody>
             {rows.map((r, i) => {
-              const included = rowIncluded(r, settings);
+              const ex = priceExclusion(r, settings);
               const q = rowQty(r, settings);
               return (
-                <tr key={r.id} className={included ? '' : 'is-disabled'}>
+                <tr key={r.id} className={ex ? 'is-excluded' : ''} title={ex ? EXCLUSION_HINT[ex] : undefined}>
                   <td className="num small muted">{i + 1}</td>
                   <td className="num small mono">{r.excelRow ?? '–'}</td>
                   <td className="mono small nowrap">{`${r.a || ''}${r.b || ''}`}</td>
@@ -441,10 +588,9 @@ function ItemDetails({ item, ctx, settings }) {
                   <td className="mono small">{r.artNo || r.type}</td>
                   <td className="small">{r.manufacturer}</td>
                   <td className="desc small">
-                    {r.description} {r.calDelivery && <Badge kind="info">CAL levererar</Badge>}
-                    {!included && <Badge kind="muted">N/A – ingår ej</Badge>}
+                    {r.description} {exclusionBadge(ex)}
                   </td>
-                  {included ? priceCells(r.key, r.calDelivery, q) : <td colSpan={2} />}
+                  {priceCells(r.key, ex, q, r.artNo || r.type)}
                 </tr>
               );
             })}
@@ -453,7 +599,13 @@ function ItemDetails({ item, ctx, settings }) {
             <tr>
               <td />
               <td colSpan={3} className="small">
-                {stats.total} rader ({stats.included} ingår)
+                {stats.total} rader
+                {stats.excluded > 0 && (
+                  <span className="muted">
+                    {' '}
+                    ({stats.priced} i offertpriset, {stats.excluded} ingår ej)
+                  </span>
+                )}
               </td>
               <td className="num small">{fmtNum(stats.qty, 2)}</td>
               <td colSpan={5} />

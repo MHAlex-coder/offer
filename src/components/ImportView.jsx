@@ -4,11 +4,16 @@ import { groupByCabinet } from '../lib/calc.js';
 import { FileDrop } from './common.jsx';
 import { fmtNum } from '../lib/utils.js';
 
-export default function ImportView({ project, setProject, goTo, notify }) {
+export default function ImportView({ project, setProject, goTo, notify, onOpenWork, onPickWork }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
   async function handleFile(file) {
+    // Ett sparat arbete (.json) öppnas via dialogen för sparade arbeten.
+    if (/\.json$/i.test(file.name)) {
+      onOpenWork(file);
+      return;
+    }
     if (project && !window.confirm(`Ersätta nuvarande underlag (${project.fileName}) med ${file.name}?\n\nPriser, egna tider och offerten sparas.`)) return;
     setBusy(true);
     setError('');
@@ -50,7 +55,19 @@ export default function ImportView({ project, setProject, goTo, notify }) {
           Läs in Excel-filen från ritningsprogrammet (samma format som <em>Components list.xlsx</em>). Kolumn A och B används för att skilja
           skåpen åt, och artiklar slås ihop på tillverkarens artikelnummer.
         </p>
-        <FileDrop accept=".xlsx,.xls,.xlsm,.csv" onFile={handleFile} busy={busy} title="Släpp Excel-filen här eller klicka för att välja" hint=".xlsx, .xls eller .csv" />
+        <FileDrop
+          accept=".xlsx,.xls,.xlsm,.csv,.json"
+          onFile={handleFile}
+          busy={busy}
+          title="Släpp Excel-filen här eller klicka för att välja"
+          hint=".xlsx, .xls eller .csv – eller ett sparat arbete (.json)"
+        />
+        <p className="small muted open-work-hint">
+          Har du ett sparat arbete, eller fått ett från en kollega?{' '}
+          <button className="link" onClick={onPickWork}>
+            Öppna sparat arbete (.json)
+          </button>
+        </p>
         {error && <div className="alert error">{error}</div>}
       </section>
 
@@ -89,10 +106,10 @@ export default function ImportView({ project, setProject, goTo, notify }) {
           )}
           <ul className="notes">
             <li>
-              <strong>{stats.cal}</strong> rader levereras av CAL (<code>CAL_DELIVERY</code>): ingen materialkostnad, men monteringstid räknas.
+              <strong>{stats.cal}</strong> rader levereras av CAL (<code>CAL_DELIVERY</code>, kolumn J): ingen materialkostnad, men monteringstid räknas. Visas utgråade och räknas inte som ”saknar pris”.
             </li>
             <li>
-              <strong>{stats.na}</strong> rader är markerade <code>N/A_FOR_PANEL_BUILDER</code> och tas inte med (kan ändras under Inställningar).
+              <strong>{stats.na}</strong> rader är markerade <code>N/A_FOR_PANEL_BUILDER</code> (kolumn K) och tas inte med i offertpriset. Visas utgråade (kan ändras under Inställningar).
             </li>
             {stats.unknownQty > 0 && (
               <li>
@@ -106,8 +123,8 @@ export default function ImportView({ project, setProject, goTo, notify }) {
             )}
           </ul>
           <div className="next-steps">
-            <Step n="1" title="Artikellista" text="Exportera alla artiklar med totalt antal till grossisten." onClick={() => goTo('articles')} />
-            <Step n="2" title="Priser" text="Läs in grossistens svar som Excel eller PDF." onClick={() => goTo('prices')} />
+            <Step n="1" title="Priser" text="Läs in grossisternas prisfiler som Excel, PDF eller bild." onClick={() => goTo('prices')} />
+            <Step n="2" title="Artikellista" text="Alla artiklar med antal och pris – exportera listan till grossisten." onClick={() => goTo('articles')} />
             <Step n="3" title="Skåp" text="Filtrera på A och B och generera skåp." onClick={() => goTo('cabinets')} />
             <Step n="4" title="Offert" text="Sammanställ, justera och exportera." onClick={() => goTo('quote')} />
           </div>

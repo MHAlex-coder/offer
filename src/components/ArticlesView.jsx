@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react';
-import { aggregateArticles, filterRows, isManualTime, matchesSearch, rowPriced } from '../lib/calc.js';
+import { Fragment, useMemo, useState } from 'react';
+import { aggregateArticles, EXCLUSION_HINT, EXCLUSION_TEXT, filterRows, isManualTime, matchesSearch } from '../lib/calc.js';
 import { exportArticleList } from '../lib/exporters.js';
 import { fmtKr, fmtNum, naturalCompare } from '../lib/utils.js';
 import { Badge, CabinetFilter, NumberInput, SortHeader, Toggle } from './common.jsx';
@@ -15,24 +15,27 @@ const SORTERS = {
 };
 
 /** Grossistlistan: alla artiklar sammanslagna med totalt antal över valda skåp. */
-export default function ArticlesView({ project, prices, setPrice, minuteOverrides, setMinuteOverride, settings, notify }) {
+export default function ArticlesView({ project, prices, setPrice, minuteOverrides, setMinuteOverride, settings, notify, initialOnlyMissing = false }) {
   const rows = project.rows;
   const [fA, setFA] = useState([]);
   const [fB, setFB] = useState([]);
   const [q, setQ] = useState('');
   const [includeCal, setIncludeCal] = useState(false);
   const [includeNA, setIncludeNA] = useState(settings.includeNA);
-  const [onlyMissing, setOnlyMissing] = useState(false);
+  const [onlyMissing, setOnlyMissing] = useState(initialOnlyMissing);
   const [sort, setSort] = useState({ key: 'manufacturer', dir: 1 });
   const manualTime = isManualTime(settings);
 
   const articles = useMemo(() => {
     const selected = filterRows(rows, fA, fB);
-    let list = aggregateArticles(selected, settings, { includeCal, includeNA, splitCal: true });
+    let list = aggregateArticles(selected, settings, { includeCal, includeNA });
     if (q) list = list.filter((a) => matchesSearch(a, q) || a.names.some((n) => n.toLowerCase().includes(q.toLowerCase())));
-    if (onlyMissing) list = list.filter((a) => prices[a.key] == null && rowPriced(a, settings));
+    // Artiklar som inte ingår i offertpriset (CAL levererar / N/A) saknar aldrig pris.
+    if (onlyMissing) list = list.filter((a) => !a.exclusion && prices[a.key] == null);
     const get = SORTERS[sort.key];
     return list.sort((x, y) => {
+      // Artiklar som inte ingår i offertpriset hamnar alltid sist, utgråade.
+      if (!!x.exclusion !== !!y.exclusion) return x.exclusion ? 1 : -1;
       const vx = get(x, prices);
       const vy = get(y, prices);
       // Tomma värden hamnar alltid sist.
@@ -46,14 +49,20 @@ export default function ArticlesView({ project, prices, setPrice, minuteOverride
   const totals = useMemo(() => {
     let value = 0;
     let missing = 0;
+    let excluded = 0;
     for (const a of articles) {
+      if (a.exclusion) {
+        excluded++;
+        continue;
+      }
       const p = prices[a.key]?.price;
-      if (!rowPriced(a, settings)) continue;
       if (p == null) missing++;
       else value += p * a.qty;
     }
-    return { value, missing, rowsCollapsed: articles.reduce((s, a) => s + a.rowCount, 0) };
-  }, [articles, prices, settings]);
+    return { value, missing, excluded, rowsCollapsed: articles.reduce((s, a) => s + a.rowCount, 0) };
+  }, [articles, prices]);
+  const firstExcluded = articles.findIndex((a) => a.exclusion);
+  const colCount = manualTime ? 7 : 8;
 
   return (
     <div className="stack">
@@ -130,11 +139,20 @@ export default function ArticlesView({ project, prices, setPrice, minuteOverride
               </tr>
             </thead>
             <tbody>
-              {articles.map((a) => {
+              {articles.map((a, i) => {
                 const price = prices[a.key];
-                const priced = rowPriced(a, settings);
+                const ex = a.exclusion;
                 return (
-                  <tr key={a.groupKey}>
+                  <Fragment key={a.groupKey}>
+                  {i === firstExcluded && (
+                    <tr className="group-sep">
+                      <td colSpan={colCount}>
+                        Ingår ej i offertpriset ({totals.excluded}) – CAL levererar materialet eller raden är N/A för panelbyggare. Räknas inte som
+                        ”saknar pris”.
+                      </td>
+                    </tr>
+                  )}
+                  <tr className={ex ? 'is-excluded' : ''} title={ex ? EXCLUSION_HINT[ex] : undefined}>
                     <td>
                       <div className="mono">{a.artNo || <span className="muted">(saknar artikelnr)</span>}</div>
                       {a.type && a.type !== a.artNo && <div className="muted small">{a.type}</div>}
@@ -149,8 +167,17 @@ export default function ArticlesView({ project, prices, setPrice, minuteOverride
                     <td className="desc">
                       {a.description}
                       <div className="badges">
-                        {a.calDelivery && <Badge kind="info" title="Levereras av CAL">CAL levererar</Badge>}
-                        {a.na && <Badge kind="muted">N/A panelbyggare</Badge>}
+                        {ex && (
+                          <Badge kind={ex === 'cal' ? 'info' : 'muted'} title={EXCLUSION_HINT[ex]}>
+                            {EXCLUSION_TEXT[ex]} – ingår ej i offertpriset
+                          </Badge>
+                        )}
+                        {!ex && a.calDelivery && (
+                          <Badge kind="info" title="Levereras av CAL men tas med i priset enligt inställningarna">
+                            CAL levererar
+                          </Badge>
+                        )}
+                        {!ex && a.na && <Badge kind="muted">N/A panelbyggare</Badge>}
                         {a.unknownQty && <Badge kind="warn" title="Antal ”-” i underlaget">antal ”-”</Badge>}
                       </div>
                     </td>
@@ -162,28 +189,39 @@ export default function ArticlesView({ project, prices, setPrice, minuteOverride
                       {a.cabinetCount}
                     </td>
                     <td className="num">
-                      <NumberInput
-                        value={price?.price ?? null}
-                        onCommit={(v) => setPrice(a.key, v)}
-                        placeholder={priced ? '–' : '0'}
-                        className={`w-price ${price == null && priced ? 'is-missing' : ''}`}
-                        ariaLabel={`Pris för ${a.artNo}`}
-                        title={price ? `Källa: ${price.source}${price.updatedAt ? ` · ${new Date(price.updatedAt).toLocaleDateString('sv-SE')}` : ''}` : ''}
-                      />
+                      {ex ? (
+                        <span className="muted small" title={EXCLUSION_HINT[ex]}>
+                          ingår ej
+                        </span>
+                      ) : (
+                        <NumberInput
+                          value={price?.price ?? null}
+                          onCommit={(v) => setPrice(a.key, v)}
+                          placeholder="–"
+                          className={`w-price ${price == null ? 'is-missing' : ''}`}
+                          ariaLabel={`Pris för ${a.artNo}`}
+                          title={price ? `Källa: ${price.source}${price.updatedAt ? ` · ${new Date(price.updatedAt).toLocaleDateString('sv-SE')}` : ''}` : ''}
+                        />
+                      )}
                     </td>
-                    <td className="num">{price ? fmtKr(price.price * a.qty) : ''}</td>
+                    <td className="num">{!ex && price ? fmtKr(price.price * a.qty) : ''}</td>
                     {!manualTime && (
                       <td className="num">
-                        <NumberInput
-                          value={minuteOverrides[a.key] ?? null}
-                          onCommit={(v) => setMinuteOverride(a.key, v)}
-                          placeholder={fmtNum(settings.minutesPerComponent)}
-                          className="w-min"
-                          ariaLabel={`Minuter per styck för ${a.artNo}`}
-                        />
+                        {ex === 'na' ? (
+                          <span className="muted small">–</span>
+                        ) : (
+                          <NumberInput
+                            value={minuteOverrides[a.key] ?? null}
+                            onCommit={(v) => setMinuteOverride(a.key, v)}
+                            placeholder={fmtNum(settings.minutesPerComponent)}
+                            className="w-min"
+                            ariaLabel={`Minuter per styck för ${a.artNo}`}
+                          />
+                        )}
                       </td>
                     )}
                   </tr>
+                  </Fragment>
                 );
               })}
             </tbody>
@@ -192,6 +230,7 @@ export default function ArticlesView({ project, prices, setPrice, minuteOverride
                 <td colSpan={6}>
                   {fmtNum(articles.length)} artiklar
                   {totals.missing > 0 && <span className="warn-text"> · {totals.missing} saknar pris</span>}
+                  {totals.excluded > 0 && <span className="muted"> · {totals.excluded} ingår ej i offertpriset</span>}
                 </td>
                 <td className="num">
                   <strong>{fmtKr(totals.value)}</strong>

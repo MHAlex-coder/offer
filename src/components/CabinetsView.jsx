@@ -1,7 +1,20 @@
 import { useMemo, useState } from 'react';
-import { calcRows, filterRows, groupByCabinet, isManualTime, matchesSearch, minutesFor, priceUp, rowIncluded, rowPriced, rowQty } from '../lib/calc.js';
+import {
+  calcRows,
+  EXCLUSION_HINT,
+  EXCLUSION_TEXT,
+  exclusionCounts,
+  filterRows,
+  groupByCabinet,
+  isManualTime,
+  matchesSearch,
+  minutesFor,
+  priceExclusion,
+  priceUp,
+  rowQty,
+} from '../lib/calc.js';
 import { cabinetLabel, formatRowRanges } from '../lib/components.js';
-import { fmtHours, fmtKr, fmtNum } from '../lib/utils.js';
+import { articlesText, fmtHours, fmtKr, fmtNum } from '../lib/utils.js';
 import { Badge, CabinetFilter, NumberInput } from './common.jsx';
 import SettingsForm from './SettingsForm.jsx';
 
@@ -27,6 +40,7 @@ export default function CabinetsView({ project, ctx, settings, setSettings, fA, 
     [selected, ctx, settings],
   );
   const total = useMemo(() => priceUp(calcRows(selected, ctx), settings, { hours }), [selected, ctx, settings, hours]);
+  const counts = useMemo(() => exclusionCounts(selected, settings), [selected, settings]);
   const visibleRows = useMemo(() => selected.filter((r) => matchesSearch(r, q)), [selected, q]);
   const suggested = suggestName(groups);
   const hasFilter = fA.length > 0 || fB.length > 0;
@@ -94,7 +108,7 @@ export default function CabinetsView({ project, ctx, settings, setSettings, fA, 
                       <td className="num">
                         {fmtKr(g.calc.material)}
                         {g.calc.missing.size > 0 && (
-                          <span className="warn-dot" title={`${g.calc.missing.size} artiklar saknar pris`}>
+                          <span className="warn-dot" title={`${articlesText(g.calc.missing.size)} saknar pris`}>
                             {' '}
                             ●
                           </span>
@@ -153,13 +167,12 @@ export default function CabinetsView({ project, ctx, settings, setSettings, fA, 
                 </thead>
                 <tbody>
                   {visibleRows.map((r) => {
-                    const included = rowIncluded(r, settings);
-                    const priced = rowPriced(r, settings);
+                    const ex = priceExclusion(r, settings);
                     const p = ctx.prices[r.key]?.price;
                     const qty = rowQty(r, settings);
                     const countQty = settings.countMode === 'rows' ? 1 : qty;
                     return (
-                      <tr key={r.id} className={included ? '' : 'is-disabled'}>
+                      <tr key={r.id} className={ex ? 'is-excluded' : ''} title={ex ? EXCLUSION_HINT[ex] : undefined}>
                         <td className="num mono small muted">{r.excelRow ?? '–'}</td>
                         <td className="mono small nowrap">{cabinetLabel(r.a, r.b)}</td>
                         <td className="mono small">{r.name}</td>
@@ -170,22 +183,24 @@ export default function CabinetsView({ project, ctx, settings, setSettings, fA, 
                         <td className="small">{r.manufacturer}</td>
                         <td className="desc small">
                           {r.description}
-                          {r.calDelivery && (
+                          {ex && (
                             <>
                               {' '}
-                              <Badge kind="info">CAL levererar</Badge>
-                            </>
-                          )}
-                          {r.na && (
-                            <>
-                              {' '}
-                              <Badge kind="muted">N/A – ingår ej</Badge>
+                              <Badge kind={ex === 'cal' ? 'info' : 'muted'} title={EXCLUSION_HINT[ex]}>
+                                {EXCLUSION_TEXT[ex]}
+                              </Badge>
                             </>
                           )}
                         </td>
-                        <td className="num small">{!priced ? <span className="muted">CAL</span> : p != null ? fmtKr(p) : <span className="warn-text">saknas</span>}</td>
-                        <td className="num small">{included && priced && p != null ? fmtKr(p * qty) : ''}</td>
-                        {!manual && <td className="num small">{included ? `${fmtNum(countQty * minutesFor(r.key, ctx), 1)} min` : ''}</td>}
+                        <td className="num small">
+                          {ex ? <span className="muted">ingår ej</span> : p != null ? fmtKr(p) : <span className="warn-text">saknas</span>}
+                        </td>
+                        <td className="num small">{!ex && p != null ? fmtKr(p * qty) : ''}</td>
+                        {!manual && (
+                          <td className="num small" title={ex === 'cal' ? 'CAL levererar materialet, men monteringstiden räknas' : undefined}>
+                            {ex === 'na' ? '' : `${fmtNum(countQty * minutesFor(r.key, ctx), 1)} min`}
+                          </td>
+                        )}
                       </tr>
                     );
                   })}
@@ -200,9 +215,13 @@ export default function CabinetsView({ project, ctx, settings, setSettings, fA, 
         <section className="card sticky">
           <h3>Sammanställning av urvalet</h3>
           <div className="muted small">
-            {hasFilter ? `${groups.length} skåp` : `Hela underlaget · ${groups.length} skåp`} · {total.lineCount} av {selected.length} rader ingår
-            {selected.length > total.lineCount && (
-              <span title="Rader markerade N/A_FOR_PANEL_BUILDER tas inte med. Ändras under Inställningar."> (N/A borttagna)</span>
+            {hasFilter ? `${groups.length} skåp` : `Hela underlaget · ${groups.length} skåp`} · {selected.length} rader
+            {counts.cal + counts.na > 0 && (
+              <div title="Visas utgråade i listan och räknas inte som ”saknar pris”. Kan ändras under Inställningar.">
+                Ingår ej i offertpriset: {[counts.na > 0 && `${counts.na} rader N/A för panelbyggare`, counts.cal > 0 && `${counts.cal} rader som CAL levererar (monteringstid räknas)`]
+                  .filter(Boolean)
+                  .join(', ')}
+              </div>
             )}
           </div>
           <dl className="calc">
@@ -242,7 +261,7 @@ export default function CabinetsView({ project, ctx, settings, setSettings, fA, 
           )}
           {total.missing.size > 0 && (
             <div className="alert warn small">
-              {total.missing.size} artiklar saknar pris och räknas som 0 kr.{' '}
+              {articlesText(total.missing.size)} saknar pris och räknas som 0 kr.{' '}
               <button className="link" onClick={() => goTo('prices')}>
                 Läs in priser
               </button>

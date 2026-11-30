@@ -25,6 +25,29 @@ export const rowIncluded = (r, s) => s.includeNA || !r.na;
 export const rowQty = (r, s) => (r.qtyUnknown ? Number(s.dashQty) || 0 : r.qty);
 export const rowPriced = (r, s) => s.priceCalDelivery || !r.calDelivery;
 
+/**
+ * Varför en rad inte ingår i offertpriset, annars null:
+ *  'na'  = N/A_FOR_PANEL_BUILDER (kolumn K) – varken material eller tid räknas
+ *  'cal' = CAL_DELIVERY (kolumn J) – CAL levererar materialet, monteringstiden räknas
+ * Sådana rader räknas aldrig som "saknar pris" och visas utgråade.
+ * Inställningarna "Ta med N/A-rader" och "Ta betalt för CAL-material" tar med dem i priset.
+ */
+export function priceExclusion(r, s) {
+  if (!rowIncluded(r, s)) return 'na';
+  if (!rowPriced(r, s)) return 'cal';
+  return null;
+}
+
+export const EXCLUSION_TEXT = {
+  na: 'N/A för panelbyggare',
+  cal: 'CAL levererar',
+};
+
+export const EXCLUSION_HINT = {
+  na: 'Markerad N/A_FOR_PANEL_BUILDER (kolumn K): ingår inte i offertpriset, varken material eller monteringstid.',
+  cal: 'Markerad CAL_DELIVERY (kolumn J): CAL levererar materialet, så det ingår inte i offertpriset. Monteringstiden räknas.',
+};
+
 export function minutesFor(key, ctx) {
   const ov = ctx.minuteOverrides?.[key];
   if (ov !== undefined && ov !== null && ov !== '') return Number(ov) || 0;
@@ -90,17 +113,23 @@ export function priceUp(base, s, { fixed = true, multiplier = 1, hours = null } 
   };
 }
 
-/** Slår ihop rader till en artikellista med totalt antal (grossistlista). */
-export function aggregateArticles(rows, s, { includeCal = true, includeNA = s.includeNA, splitCal = false } = {}) {
+/**
+ * Slår ihop rader till en artikellista med totalt antal (grossistlista).
+ * Rader som ingår i offertpriset hålls isär från rader som inte gör det (CAL levererar / N/A),
+ * så att varje artikelrad har en entydig status i `exclusion`.
+ */
+export function aggregateArticles(rows, s, { includeCal = true, includeNA = s.includeNA } = {}) {
   const map = new Map();
   for (const r of rows) {
     if (r.na && !includeNA) continue;
     if (r.calDelivery && !includeCal) continue;
-    const groupKey = splitCal ? `${r.key}|${r.calDelivery ? 1 : 0}` : r.key;
+    const exclusion = priceExclusion(r, s);
+    const groupKey = `${r.key}|${exclusion || ''}`;
     let a = map.get(groupKey);
     if (!a) {
       a = {
         groupKey,
+        exclusion,
         key: r.key,
         artNo: r.artNo,
         type: r.type,
@@ -166,9 +195,16 @@ export function matchesSearch(r, q) {
   );
 }
 
-/** Artiklar som behöver ett pris (ingår i kalkylen och är inte CAL-levererade). */
+/** Artiklar som behöver ett pris (ingår i offertpriset, dvs. varken CAL-levererade eller N/A). */
 export function keysNeedingPrice(rows, s) {
   const keys = new Set();
-  for (const r of rows) if (rowIncluded(r, s) && rowPriced(r, s)) keys.add(r.key);
+  for (const r of rows) if (!priceExclusion(r, s)) keys.add(r.key);
   return keys;
+}
+
+/** Antal rader per status: i offertpriset, CAL levererar, N/A. */
+export function exclusionCounts(rows, s) {
+  const c = { priced: 0, cal: 0, na: 0 };
+  for (const r of rows) c[priceExclusion(r, s) || 'priced']++;
+  return c;
 }

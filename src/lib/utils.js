@@ -71,6 +71,9 @@ export const fmtKr2 = (value) => `${fmtNum(value, 2, 2)} kr`;
 export const fmtHours = (minutes) => `${fmtNum((Number(minutes) || 0) / 60, 1, 1)} h`;
 export const fmtPct = (value) => `${fmtNum(value, 1)} %`;
 
+/** "1 artikel" / "3 artiklar" */
+export const articlesText = (n) => `${n} ${n === 1 ? 'artikel' : 'artiklar'}`;
+
 export function naturalCompare(a, b) {
   return String(a ?? '').localeCompare(String(b ?? ''), 'sv', { numeric: true, sensitivity: 'base' });
 }

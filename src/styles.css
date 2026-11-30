@@ -297,6 +297,17 @@ button {
 .btn.danger {
   color: var(--danger);
 }
+.btn.danger:hover:not(:disabled) {
+  border-color: var(--danger);
+}
+.btn.danger.solid {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: #fff;
+}
+.btn.danger.solid:hover:not(:disabled) {
+  background: #9a1d14;
+}
 .btn.small {
   padding: 5px 10px;
   font-size: 13px;
@@ -407,6 +418,34 @@ select.input {
 }
 .name-input:hover {
   border-color: var(--border);
+}
+/* Offertraden: skåpets namn + benämning i offerten */
+.item-title .name-input {
+  width: 170px;
+  min-width: 0;
+  flex: none;
+}
+.desc-input {
+  flex: 1;
+  min-width: 180px;
+  border-color: transparent;
+  background: transparent;
+  padding: 4px 6px;
+}
+.desc-input::placeholder {
+  color: var(--text-3);
+  font-style: italic;
+}
+.quote-table tr:hover .name-input,
+.quote-table tr:hover .desc-input,
+.desc-input:hover {
+  border-color: var(--border);
+}
+.desc-input:not(:placeholder-shown) {
+  color: var(--text);
+}
+tr.is-excluded .desc-input {
+  color: var(--text-3);
 }
 .field {
   display: flex;
@@ -701,8 +740,22 @@ tr.is-excluded td {
   color: var(--text-3);
 }
 tr.is-excluded td strong,
-tr.is-excluded .name-input {
+tr.is-excluded .name-input,
+tr.is-excluded .muted {
   color: var(--text-3);
+}
+tr.is-excluded .badge {
+  opacity: 0.8;
+}
+/* Avdelare före rader som inte ingår i offertpriset */
+tr.group-sep td,
+.table tbody tr.group-sep:hover td {
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 600;
+  border-top: 2px solid var(--border-strong);
+  padding-top: 10px;
 }
 .select-bar {
   border-bottom: 1px solid var(--border);
@@ -1129,6 +1182,93 @@ tr.is-disabled td.pdf-src .mono {
   color: var(--text);
 }
 
+/* ------------------------------ Spara/öppna arbete ------------------------------ */
+.topbar {
+  flex-wrap: wrap;
+}
+.work-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.work-status {
+  font-size: 12px;
+  color: var(--text-2);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.work-status::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ok);
+}
+.work-status.warn::before {
+  background: #e0a030;
+}
+.open-work-hint {
+  margin: 10px 0 0;
+}
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(16, 24, 40, 0.45);
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  animation: fade-in 0.12s ease-out;
+}
+.modal {
+  width: min(560px, 100%);
+  max-height: calc(100vh - 40px);
+  overflow: auto;
+  background: var(--surface);
+  border-radius: var(--radius);
+  box-shadow: 0 20px 50px rgba(16, 24, 40, 0.3);
+  padding: 22px 24px 18px;
+}
+.modal h2 {
+  margin-bottom: 6px;
+}
+.modal .alert {
+  margin-top: 14px;
+}
+.modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 18px;
+}
+.work-summary {
+  display: grid;
+  grid-template-columns: 110px 1fr;
+  gap: 8px 12px;
+  margin: 14px 0 0;
+  padding: 12px 14px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.work-summary dt {
+  color: var(--text-2);
+  font-weight: 600;
+  font-size: 13px;
+}
+.work-summary dd {
+  margin: 0;
+}
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
 /* ------------------------------ Toast ------------------------------ */
 .toast {
   position: fixed;
@@ -1189,8 +1329,13 @@ tr.is-disabled td.pdf-src .mono {
     position: static;
   }
   .name-input,
-  .w-qty {
+  .desc-input,
+  .w-qty,
+  .w-price {
     display: none;
+  }
+  .print-desc {
+    font-weight: 400;
   }
   .print-only {
     display: inline;

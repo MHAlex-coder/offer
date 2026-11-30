@@ -137,7 +137,7 @@ function combineSelections(imports, index, rule) {
 const isPdfOrImage = (file) =>
   /\.pdf$/i.test(file.name) || file.type === 'application/pdf' || IMAGE_RE.test(file.name) || (file.type || '').startsWith('image/');
 
-export default function PricesView({ project, prices, applyPrices, clearPrices, aliases, clearAliases, settings, notify }) {
+export default function PricesView({ project, prices, applyPrices, clearPrices, aliases, clearAliases, settings, notify, onShowMissing }) {
   const rows = project.rows;
   const articles = useMemo(() => uniqueArticles(rows), [rows]);
   const index = useMemo(() => buildCodeIndex(articles, aliases), [articles, aliases]);
@@ -156,15 +156,7 @@ export default function PricesView({ project, prices, applyPrices, clearPrices, 
   const [errors, setErrors] = useState([]);
 
   const needed = useMemo(() => keysNeedingPrice(rows, settings), [rows, settings]);
-  const missingList = useMemo(
-    () =>
-      [...needed]
-        .filter((k) => prices[k] == null)
-        .map((k) => byKey.get(k))
-        .filter(Boolean)
-        .sort((x, y) => naturalCompare(x.manufacturer, y.manufacturer) || naturalCompare(x.artNo, y.artNo)),
-    [needed, prices, byKey],
-  );
+  const missingCount = useMemo(() => [...needed].filter((k) => prices[k] == null).length, [needed, prices]);
 
   /** Läser en fil och returnerar ett granskningsobjekt (Excel eller PDF/bild). */
   async function parseFile(file, forceOcr, onProgress) {
@@ -276,11 +268,12 @@ export default function PricesView({ project, prices, applyPrices, clearPrices, 
           </div>
           <PriceStatus
             needed={needed.size}
-            missing={missingList.length}
+            missing={missingCount}
             total={Object.keys(prices).length}
             aliasCount={Object.keys(aliases).length}
             onClear={clearPrices}
             onClearAliases={clearAliases}
+            onShowMissing={onShowMissing}
           />
         </div>
         <FileDrop
@@ -356,36 +349,6 @@ export default function PricesView({ project, prices, applyPrices, clearPrices, 
         ),
       )}
 
-      {imports.length === 0 && missingList.length > 0 && (
-        <section className="card flush">
-          <div className="card-pad">
-            <h3>Artiklar som saknar pris ({missingList.length})</h3>
-            <p className="muted small">Du kan också skriva in priser direkt i Artikellistan.</p>
-          </div>
-          <div className="table-wrap">
-            <table className="table">
-              <thead>
-                <tr>
-                  <th>Artikelnr</th>
-                  <th>Tillverkare</th>
-                  <th>Beskrivning</th>
-                  <th className="num">Antal</th>
-                </tr>
-              </thead>
-              <tbody>
-                {missingList.map((a) => (
-                  <tr key={a.key}>
-                    <td className="mono">{a.artNo || <span className="muted">{a.type || '(saknas)'}</span>}</td>
-                    <td>{a.manufacturer}</td>
-                    <td className="desc">{a.description}</td>
-                    <td className="num">{fmtNum(qtyByKey.get(a.key) ?? 0, 2)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </section>
-      )}
     </div>
   );
 }
@@ -487,7 +450,7 @@ function BatchSummary({ imports, index, byKey, prices, busy, onExpandAll, onAppl
   );
 }
 
-function PriceStatus({ needed, missing, total, aliasCount, onClear, onClearAliases }) {
+function PriceStatus({ needed, missing, total, aliasCount, onClear, onClearAliases, onShowMissing }) {
   const done = needed - missing;
   const pct = needed ? Math.round((done / needed) * 100) : 0;
   return (
@@ -501,6 +464,11 @@ function PriceStatus({ needed, missing, total, aliasCount, onClear, onClearAlias
         </strong>{' '}
         artiklar har pris
       </div>
+      {missing > 0 && onShowMissing && (
+        <button className="link small" onClick={onShowMissing}>
+          Visa de {missing} som saknar pris i Artikellistan →
+        </button>
+      )}
       {total > 0 && (
         <button
           className="link danger small"
