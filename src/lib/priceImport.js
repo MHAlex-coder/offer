@@ -27,6 +27,25 @@ export function buildCodeIndex(articles, aliases = {}) {
   return map;
 }
 
+/**
+ * Uppslag med bara tillverkarens artikelnummer (underlagets ManufacturersArticleNumber)
+ * och sparade manuella kopplingar. Används för prisfilstypen "Sammanställning av offerter".
+ * Skiftläge, mellanslag, punkter och bindestreck spelar ingen roll ("1489-M3C130" = "1489M3C130").
+ */
+export function buildArtNoIndex(articles, aliases = {}) {
+  const map = new Map();
+  for (const a of articles) {
+    const n = normCode(a.artNo);
+    if (n.length >= 2) map.set(n, { key: a.key, prio: 3 });
+  }
+  const keys = new Set(articles.filter((a) => normCode(a.artNo)).map((a) => a.key));
+  for (const [code, key] of Object.entries(aliases || {})) {
+    const n = normCode(code);
+    if (keys.has(key) && n.length >= 2 && !map.has(n)) map.set(n, { key, prio: 0 });
+  }
+  return map;
+}
+
 /* ---------------------------------- Excel --------------------------------- */
 //
 // Grossistens Excel kan se ut hur som helst: logga och adress överst, rubrikraden en bit ner,
@@ -43,13 +62,24 @@ const DATE_LIKE_RE = /^\d{1,4}[.\-/]\d{1,2}[.\-/]\d{1,4}$/;
 
 export const ALL_COLUMNS = -2;
 
-/** Läser alla flikar. Tomma rader behålls så att radnumren stämmer med Excel (rowOffset = första raden i bladet). */
+/**
+ * Läser alla flikar. Tomma rader behålls så att radnumren stämmer med Excel (rowOffset = första raden i bladet).
+ * Formler ger värdet som Excel räknat ut och sparat. cellAt(i, c) ger själva cellen för rad i / kolumn c i rows,
+ * t.ex. för att se om en formel gav ett felvärde (#DIV/0!) eller saknar uträknat värde.
+ */
 export async function readPriceSheets(file) {
   const wb = XLSX.read(await file.arrayBuffer(), { type: 'array' });
   return wb.SheetNames.map((name) => {
     const ws = wb.Sheets[name];
-    const rowOffset = ws['!ref'] ? XLSX.utils.decode_range(ws['!ref']).s.r : 0;
-    return { name, rowOffset, rows: XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: null, blankrows: true }) };
+    const range = ws['!ref'] ? XLSX.utils.decode_range(ws['!ref']) : null;
+    const rowOffset = range ? range.s.r : 0;
+    const colOffset = range ? range.s.c : 0;
+    return {
+      name,
+      rowOffset,
+      rows: XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: null, blankrows: true }),
+      cellAt: (i, c) => (c === undefined || c === null ? null : ws[XLSX.utils.encode_cell({ r: i + rowOffset, c: c + colOffset })] ?? null),
+    };
   });
 }
 

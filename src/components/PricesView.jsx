@@ -4,6 +4,7 @@ import { uniqueArticles } from '../lib/components.js';
 import { keysNeedingPrice, rowIncluded, rowQty } from '../lib/calc.js';
 import {
   ALL_COLUMNS,
+  buildArtNoIndex,
   buildCodeIndex,
   columnCount,
   countCodeHits,
@@ -13,46 +14,20 @@ import {
   readPriceSheets,
 } from '../lib/priceImport.js';
 import { guessPriceIndex, matchPdfLines, pickByStrategy } from '../lib/pdfParse.js';
+import { detectOfferFormat, matchOfferRows, OFFER_TYPE_NAME, offersSelection, parseOfferRows } from '../lib/offerCompilation.js';
+import { useLocalStorage } from '../lib/storage.js';
 import { cleanStr, fmtKr2, fmtNum, naturalCompare, uid } from '../lib/utils.js';
 import { FileDrop } from './common.jsx';
+import OfferImport from './OfferImport.jsx';
+import { ArticlePicker, articleLabel, CollapseButton, QtyCompare } from './priceShared.jsx';
 
 const IMAGE_RE = /\.(png|jpe?g|webp|bmp|gif|tiff?)$/i;
+const mappingsText = (n) => (n === 1 ? '1 ny koppling sparad' : `${n} nya kopplingar sparade`);
 
 function initExcel(rows, index) {
   const headerIdx = guessHeaderRow(rows);
   const { artCol, priceCol, qtyCol, priceMode } = guessColumns(rows, headerIdx, index);
   return { headerIdx, artCol, priceCol, qtyCol, priceMode, manual: {}, excluded: {} };
-}
-
-const articleLabel = (a) => `${a.artNo || a.type || '(saknar nr)'} – ${a.description || a.manufacturer || ''}`.trim();
-
-/** Sökfält för att koppla en rad i prisfilen till en artikel i underlaget. */
-function ArticlePicker({ value, byKey, labelToKey, onPick }) {
-  const a = value ? byKey.get(value) : null;
-  return (
-    <input
-      className={`input small-input ${value ? 'is-set' : ''}`}
-      list="ov-article-list"
-      placeholder="Koppla till artikel…"
-      defaultValue={a ? articleLabel(a) : ''}
-      onChange={(e) => {
-        const key = labelToKey.get(e.target.value);
-        if (key) onPick(key);
-        else if (!e.target.value) onPick(null);
-      }}
-    />
-  );
-}
-
-function QtyCompare({ fileQty, need }) {
-  if (fileQty === null || fileQty === undefined) return <span className="muted">–</span>;
-  const short = need != null && fileQty < need - 1e-9;
-  return (
-    <span title={need != null ? `I filen: ${fmtNum(fileQty, 2)} st, behov enligt underlaget: ${fmtNum(need, 2)} st` : ''}>
-      <span className={short ? 'warn-text' : ''}>{fmtNum(fileQty, 2)}</span>
-      {need != null && <span className="muted"> / {fmtNum(Math.ceil(need - 1e-9))}</span>}
-    </span>
-  );
 }
 
 function progressText(p) {
@@ -106,7 +81,8 @@ function pdfSelection(state) {
   return { chosen, entries: chosen.map((r) => ({ key: r.key, price: r.nums[r.choice].value })), aliases };
 }
 
-const selectionOf = (imp, index) => (imp.kind === 'excel' ? excelSelection(imp, index) : pdfSelection(imp));
+const selectionOf = (imp, index) =>
+  imp.kind === 'excel' ? excelSelection(imp, index) : imp.kind === 'offers' ? offersSelection(imp) : pdfSelection(imp);
 
 /**
  * Slår ihop valda priser från flera filer. Inom en fil gäller sista raden.
@@ -117,10 +93,10 @@ function combineSelections(imports, index, rule) {
   for (const imp of imports) {
     const sel = selectionOf(imp, index);
     const own = new Map();
-    for (const e of sel.entries) own.set(e.key, e.price);
-    for (const [key, price] of own) {
+    for (const e of sel.entries) own.set(e.key, e);
+    for (const [key, e] of own) {
       if (!perKey.has(key)) perKey.set(key, []);
-      perKey.get(key).push({ price, source: imp.fileName, id: imp.id });
+      perKey.get(key).push({ price: e.price, source: e.source ?? imp.fileName, id: imp.id });
     }
   }
   const entries = [];
@@ -141,6 +117,8 @@ export default function PricesView({ project, prices, applyPrices, clearPrices, 
   const rows = project.rows;
   const articles = useMemo(() => uniqueArticles(rows), [rows]);
   const index = useMemo(() => buildCodeIndex(articles, aliases), [articles, aliases]);
+  // Sammanställning av offerter: matchning bara på tillverkarens artikelnummer.
+  const artNoIndex = useMemo(() => buildArtNoIndex(articles, aliases), [articles, aliases]);
   const byKey = useMemo(() => new Map(articles.map((a) => [a.key, a])), [articles]);
   const qtyByKey = useMemo(() => {
     const m = new Map();
@@ -152,6 +130,8 @@ export default function PricesView({ project, prices, applyPrices, clearPrices, 
   const labelToKey = useMemo(() => new Map(sortedArticles.map((a) => [articleLabel(a), a.key])), [sortedArticles]);
 
   const [imports, setImports] = useState([]);
+  // Typ av Excel-prisfil: känn igen automatiskt, Sammanställning av offerter eller valfri Excel.
+  const [fileType, setFileType] = useLocalStorage('ov.priceFileType', 'auto');
   const [progress, setProgress] = useState(null);
   const [errors, setErrors] = useState([]);
 
@@ -184,7 +164,40 @@ export default function PricesView({ project, prices, applyPrices, clearPrices, 
       return { kind: 'pdf', file, fileName: file.name, totalLines: lines.length, pages, ocr, results, strategy: 'auto' };
     }
     const sheets = await readPriceSheets(file);
-    // Välj fliken med flest träffar på kända artikelnummer.
+
+    // Sammanställning av offerter: fasta rubriker och regler (se offerCompilation.js).
+    if (fileType !== 'excel') {
+      // Alla flikar med formatets rubriker läses (t.ex. en flik per leverantör).
+      let closest = null;
+      const offerRows = [];
+      const offerSheets = [];
+      sheets.forEach((sheet, sheetIndex) => {
+        const det = detectOfferFormat(sheet.rows);
+        if (det.map) {
+          offerRows.push(...parseOfferRows(sheet.rows, det, sheet.rowOffset, { index: sheetIndex, name: sheet.name }, sheet.cellAt));
+          offerSheets.push(sheet.name);
+        } else if (!closest || det.missing.length < closest.length) closest = det.missing;
+      });
+      if (offerSheets.length) {
+        return {
+          kind: 'offers',
+          file,
+          fileName: file.name,
+          sheetName: offerSheets.join(', '),
+          multiSheet: offerSheets.length > 1,
+          rows: matchOfferRows(offerRows, artNoIndex),
+          rule: 'lowest',
+          choice: {},
+          excluded: {},
+          manual: {},
+        };
+      }
+      if (fileType === 'offers') {
+        throw new Error(`filen är inte en ”${OFFER_TYPE_NAME}”. Hittar inte kolumnerna: ${closest.join(', ')}.`);
+      }
+    }
+
+    // Valfri Excel: välj fliken med flest träffar på kända artikelnummer.
     let sheetIdx = 0;
     let bestHits = -1;
     sheets.forEach((s, i) => {
@@ -248,7 +261,7 @@ export default function PricesView({ project, prices, applyPrices, clearPrices, 
   const applyOne = (imp) => (entries, newAliases) => {
     applyPrices(entries, imp.fileName, newAliases);
     const n = Object.keys(newAliases).length;
-    notify(`${entries.length} priser inlästa från ${imp.fileName}${n ? ` · ${n} nya kopplingar sparade` : ''}`);
+    notify(`${entries.length} priser inlästa från ${imp.fileName}${n ? ` · ${mappingsText(n)}` : ''}`);
     removeImport(imp.id);
   };
 
@@ -275,6 +288,23 @@ export default function PricesView({ project, prices, applyPrices, clearPrices, 
             onClearAliases={clearAliases}
             onShowMissing={onShowMissing}
           />
+        </div>
+        <div className="mapping file-type">
+          <label className="field">
+            <span className="field-label">Typ av Excel-prisfil</span>
+            <select className="input" value={fileType} onChange={(e) => setFileType(e.target.value)}>
+              <option value="auto">Känn igen automatiskt</option>
+              <option value="offers">{OFFER_TYPE_NAME}</option>
+              <option value="excel">Annan Excel – välj kolumner själv</option>
+            </select>
+          </label>
+          <p className="muted small align-end">
+            {fileType === 'offers'
+              ? `Excel-filer läses alltid som ”${OFFER_TYPE_NAME}”. Filer med andra kolumner avvisas. PDF och bilder läses som vanligt.`
+              : fileType === 'excel'
+                ? 'Kolumnerna för artikelnummer, pris och antal gissas och kan ändras för varje fil.'
+                : `En ”${OFFER_TYPE_NAME}” känns igen på sina kolumnrubriker. Andra Excel-filer läses med gissade kolumner.`}
+          </p>
         </div>
         <FileDrop
           multiple
@@ -311,7 +341,7 @@ export default function PricesView({ project, prices, applyPrices, clearPrices, 
           onApplyAll={(entries, newAliases, fileCount) => {
             applyPrices(entries, null, newAliases);
             const n = Object.keys(newAliases).length;
-            notify(`${entries.length} priser inlästa från ${fileCount} filer${n ? ` · ${n} nya kopplingar sparade` : ''}`);
+            notify(`${entries.length} priser inlästa från ${fileCount} filer${n ? ` · ${mappingsText(n)}` : ''}`);
             setImports([]);
           }}
           onCancelAll={() => setImports([])}
@@ -319,7 +349,19 @@ export default function PricesView({ project, prices, applyPrices, clearPrices, 
       )}
 
       {imports.map((imp) =>
-        imp.kind === 'excel' ? (
+        imp.kind === 'offers' ? (
+          <OfferImport
+            key={imp.id}
+            state={imp}
+            setState={updateImport(imp.id)}
+            byKey={byKey}
+            labelToKey={labelToKey}
+            prices={prices}
+            qtyByKey={qtyByKey}
+            onApply={applyOne(imp)}
+            onCancel={() => removeImport(imp.id)}
+          />
+        ) : imp.kind === 'excel' ? (
           <ExcelImport
             key={imp.id}
             state={imp}
@@ -969,13 +1011,5 @@ function PdfImport({ state, setState, byKey, labelToKey, prices, qtyByKey, busy,
         </>
       )}
     </section>
-  );
-}
-
-function CollapseButton({ collapsed, onClick }) {
-  return (
-    <button className="icon-btn" onClick={onClick} aria-label={collapsed ? 'Visa detaljer' : 'Fäll ihop'} title={collapsed ? 'Visa detaljer' : 'Fäll ihop'}>
-      {collapsed ? '▸' : '▾'}
-    </button>
   );
 }
