@@ -102,7 +102,7 @@ export default function QuoteView({ items, setItems, ctx, settings, meta, setMet
               className="btn primary"
               disabled={noneSelected}
               onClick={() => {
-                exportQuote(selected, totals, meta, settings, ctx);
+                exportQuote(selected, meta, settings, ctx);
                 notify(`Offerten exporterades till Excel (${selected.length} skåp)`);
               }}
             >
