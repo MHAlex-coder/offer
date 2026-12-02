@@ -2,8 +2,16 @@
 import * as XLSX from 'xlsx';
 import { cleanStr, flagValue, normCode, normHeader, parseNumber } from './utils.js';
 
-/** Kolumner med Sant/Falskt som styr vad som ingår i offertpriset. */
-export const FLAG_COLUMNS = { calDelivery: 'CAL_DELIVERY', na: 'N/A_FOR_PANEL_BUILDER' };
+/**
+ * Kolumner med Sant/Falskt som styr vad som ingår i offertpriset. De läses alltid från samma
+ * kolumn (J och K), eftersom rubrikerna kan heta olika i olika exporter.
+ */
+export const FLAG_COLUMNS = {
+  calDelivery: { letter: 'J', header: 'CAL_DELIVERY' },
+  na: { letter: 'K', header: 'N/A_FOR_PANEL_BUILDER' },
+};
+/** Byts när sättet att läsa J/K ändras – underlag inlästa på ett äldre sätt ska då läsas in igen. */
+export const FLAG_RULE = 'kolumn J och K';
 
 const ALIASES = {
   name: ['name', 'namn', 'benämning', 'bmk'],
@@ -13,8 +21,6 @@ const ALIASES = {
   manufacturer: ['manufacturer', 'tillverkare'],
   description: ['descriptuk', 'description', 'beskrivning', 'descriptse'],
   calNo: ['calno'],
-  calDelivery: ['caldelivery'],
-  na: ['naforpanelbuilder'],
 };
 
 /**
@@ -72,8 +78,11 @@ export function parseComponentsWorkbook(wb, fileName) {
     const col = {};
     for (const [field, aliases] of Object.entries(ALIASES)) {
       col[field] = header.findIndex((h) => aliases.includes(h));
-      // Rubriken kan ha ett tillägg, t.ex. "CAL_DELIVERY (True/False)".
-      if (col[field] === -1 && field in FLAG_COLUMNS) col[field] = header.findIndex((h) => aliases.some((a) => h.includes(a)));
+    }
+    // CAL levererar och N/A läses på kolumnens plats (J och K i Excel), oavsett rubrik.
+    for (const [field, def] of Object.entries(FLAG_COLUMNS)) {
+      const i = XLSX.utils.decode_col(def.letter) - colOffset;
+      col[field] = i >= 0 ? i : -1;
     }
     // Kolumn A och B heter båda "=+-design." i underlaget.
     const designCols = header.map((h, i) => (h.includes('design') ? i : -1)).filter((i) => i >= 0);
@@ -82,11 +91,12 @@ export function parseComponentsWorkbook(wb, fileName) {
 
     const get = (r, i) => (i >= 0 ? cleanStr(r[i]) : '');
     // Hur Sant/Falskt-kolumnerna lästes, så att det går att se om något inte kändes igen.
-    const flagStats = Object.fromEntries(Object.keys(FLAG_COLUMNS).map((f) => [f, { trueRows: 0, unknown: new Map() }]));
+    const flagStats = Object.fromEntries(Object.keys(FLAG_COLUMNS).map((f) => [f, { filledRows: 0, trueRows: 0, unknown: new Map() }]));
     const readFlag = (r, field) => {
       if (col[field] < 0) return false;
       const text = get(r, col[field]);
       const v = flagValue(text);
+      if (text) flagStats[field].filledRows++;
       if (v === true) flagStats[field].trueRows++;
       if (v === null) flagStats[field].unknown.set(text, (flagStats[field].unknown.get(text) || 0) + 1);
       return v === true;
@@ -119,24 +129,30 @@ export function parseComponentsWorkbook(wb, fileName) {
         key: articleKey(row.artNo, row.type, row.name),
       });
     }
-    // null = kolumnen finns inte i filen.
+    // Vad som stod i J och K – visas under Underlag så att det syns om något ser fel ut.
+    const headerRow = aoa[headerIdx];
     const flagColumns = Object.fromEntries(
-      Object.keys(FLAG_COLUMNS).map((f) => {
-        if (col[f] < 0) return [f, null];
+      Object.entries(FLAG_COLUMNS).map(([f, def]) => {
         const unknown = [...flagStats[f].unknown].map(([value, count]) => ({ value, count })).sort((x, y) => y.count - x.count);
+        const headerText = col[f] >= 0 ? cleanStr(headerRow[col[f]]) : '';
+        // Står den vanliga rubriken i en annan kolumn kan kolumnerna ha flyttats.
+        const usual = normHeader(def.header);
+        const elsewhere = normHeader(headerText) === usual ? -1 : headerRow.findIndex((h) => normHeader(h) === usual);
         return [
           f,
           {
-            letter: XLSX.utils.encode_col(col[f] + colOffset),
-            header: cleanStr(aoa[headerIdx][col[f]]),
+            letter: def.letter,
+            header: headerText,
+            filledRows: flagStats[f].filledRows,
             trueRows: flagStats[f].trueRows,
             unknownRows: unknown.reduce((n, u) => n + u.count, 0),
             unknown: unknown.slice(0, 5),
+            usualHeaderIn: elsewhere >= 0 ? XLSX.utils.encode_col(elsewhere + colOffset) : null,
           },
         ];
       }),
     );
-    return { fileName, sheetName, importedAt: new Date().toISOString(), flagColumns, rows };
+    return { fileName, sheetName, importedAt: new Date().toISOString(), flagRule: FLAG_RULE, flagColumns, rows };
   }
   throw new Error('Hittade ingen rubrikrad med "Quantity" eller "ManufacturersArticleNumber" i filen.');
 }

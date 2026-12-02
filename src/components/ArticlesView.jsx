@@ -1,5 +1,6 @@
 import { Fragment, useMemo, useState } from 'react';
 import { aggregateArticles, EXCLUSION_HINT, EXCLUSION_TEXT, filterRows, isManualTime, matchesSearch } from '../lib/calc.js';
+import { FLAG_RULE } from '../lib/components.js';
 import { exportArticleList } from '../lib/exporters.js';
 import { fmtKr, fmtNum, naturalCompare } from '../lib/utils.js';
 import { Badge, CabinetFilter, NumberInput, SortHeader, Toggle } from './common.jsx';
@@ -14,15 +15,21 @@ const SORTERS = {
   total: (a, p) => (p[a.key]?.price ?? 0) * a.qty,
 };
 
-/** "(77 rader)" efter en kryssruta – eller att underlaget inte har några sådana rader. */
-function FlagCount({ n, total, missingColumn }) {
-  const text = missingColumn
-    ? 'kolumnen saknas i underlaget'
-    : total === 0
-      ? 'inga i underlaget'
-      : n === 0
-        ? 'inga i valda skåp'
-        : `${fmtNum(n)} ${n === 1 ? 'rad' : 'rader'}`;
+/**
+ * "(77 rader)" efter en kryssruta – eller varför det inte finns några: kolumnen är tom, eller
+ * underlaget lästes in på ett äldre sätt (stale) och behöver läsas in igen.
+ */
+function FlagCount({ n, total, info, stale }) {
+  const text =
+    total === 0 && stale
+      ? 'inga i underlaget – läs in Excel-filen igen'
+      : total === 0 && info?.filledRows === 0
+        ? `kolumn ${info.letter} är tom`
+        : total === 0
+          ? 'inga i underlaget'
+          : n === 0
+            ? 'inga i valda skåp'
+            : `${fmtNum(n)} ${n === 1 ? 'rad' : 'rader'}`;
   return <span className={`toggle-count ${total === 0 ? 'is-empty' : ''}`}>({text})</span>;
 }
 
@@ -86,6 +93,7 @@ export default function ArticlesView({ project, prices, setPrice, minuteOverride
     }
     return c;
   }, [rows, fA, fB, includeCal, includeNA]);
+  const flagsFresh = project.flagRule === FLAG_RULE; // inläst med nuvarande regel (kolumn J och K)
   const firstExcluded = articles.findIndex((a) => a.exclusion);
   const colCount = manualTime ? 7 : 8;
 
@@ -120,10 +128,11 @@ export default function ArticlesView({ project, prices, setPrice, minuteOverride
         <div className="toggles">
           <Toggle checked={includeCal} onChange={setIncludeCal}>
             Visa material som CAL levererar{' '}
-            <FlagCount n={flagCounts.cal} total={flagCounts.calTotal} missingColumn={project.flagColumns?.calDelivery === null} />
+            <FlagCount n={flagCounts.cal} total={flagCounts.calTotal} info={flagsFresh ? project.flagColumns.calDelivery : null} stale={!flagsFresh} />
           </Toggle>
           <Toggle checked={includeNA} onChange={setIncludeNA}>
-            Visa N/A för panelbyggare <FlagCount n={flagCounts.na} total={flagCounts.naTotal} missingColumn={project.flagColumns?.na === null} />
+            Visa N/A för panelbyggare{' '}
+            <FlagCount n={flagCounts.na} total={flagCounts.naTotal} info={flagsFresh ? project.flagColumns.na : null} stale={!flagsFresh} />
           </Toggle>
           <Toggle checked={onlyMissing} onChange={setOnlyMissing}>
             Bara artiklar utan pris

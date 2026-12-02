@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { FLAG_COLUMNS, parseComponentsFile, uniqueArticles } from '../lib/components.js';
+import { FLAG_COLUMNS, FLAG_RULE, parseComponentsFile, uniqueArticles } from '../lib/components.js';
 import { groupByCabinet } from '../lib/calc.js';
 import { FileDrop } from './common.jsx';
 import { fmtNum } from '../lib/utils.js';
@@ -106,12 +106,12 @@ export default function ImportView({ project, setProject, goTo, notify, onOpenWo
           )}
           <ul className="notes">
             <li>
-              <strong>{stats.cal}</strong> rader levereras av CAL ({colName(project.flagColumns, 'calDelivery')}, {colWhere(project.flagColumns, 'calDelivery', 'J')}): ingen
-              materialkostnad, men monteringstid räknas. Visas utgråade och räknas inte som ”saknar pris”.
+              <strong>{stats.cal}</strong> rader levereras av CAL ({colLabel(project, 'calDelivery')}): ingen materialkostnad, men monteringstid räknas. Visas
+              utgråade och räknas inte som ”saknar pris”.
             </li>
             <li>
-              <strong>{stats.na}</strong> rader är markerade {colName(project.flagColumns, 'na')} ({colWhere(project.flagColumns, 'na', 'K')}) och tas inte med i
-              offertpriset. Visas utgråade (kan ändras under Inställningar).
+              <strong>{stats.na}</strong> rader är N/A för panelbyggare ({colLabel(project, 'na')}) och tas inte med i offertpriset. Visas utgråade (kan ändras
+              under Inställningar).
             </li>
             {stats.unknownQty > 0 && (
               <li>
@@ -124,7 +124,7 @@ export default function ImportView({ project, setProject, goTo, notify, onOpenWo
               </li>
             )}
           </ul>
-          <FlagWarnings flagColumns={project.flagColumns} />
+          <FlagWarnings project={project} stats={stats} />
           <div className="next-steps">
             <Step n="1" title="Priser" text="Läs in grossisternas prisfiler som Excel, PDF eller bild." onClick={() => goTo('prices')} />
             <Step n="2" title="Artikellista" text="Alla artiklar med antal och pris – exportera listan till grossisten." onClick={() => goTo('articles')} />
@@ -137,40 +137,61 @@ export default function ImportView({ project, setProject, goTo, notify, onOpenWo
   );
 }
 
-/** Rubriken som faktiskt användes vid inläsningen, t.ex. CAL_DELIVERY. */
-const colName = (flagColumns, field) => <code>{flagColumns?.[field]?.header || FLAG_COLUMNS[field]}</code>;
-
-/** "kolumn J" – eller att kolumnen saknas. Äldre inläsningar vet inte vilken kolumn som användes. */
-function colWhere(flagColumns, field, usualLetter) {
-  if (!flagColumns) return `kolumn ${usualLetter}`;
-  return flagColumns[field] ? `kolumn ${flagColumns[field].letter}` : 'kolumnen saknas i filen';
+/** "kolumn J, rubrik CAL_DELIVERY" – kolumnen och rubriken som stod där när filen lästes in. */
+function colLabel(project, field) {
+  const { letter, header } = FLAG_COLUMNS[field];
+  if (project.flagRule !== FLAG_RULE) return `kolumn ${letter}`; // äldre inläsning
+  const found = project.flagColumns[field].header;
+  return found ? (
+    <>
+      kolumn {letter}, rubrik <code>{found}</code>
+    </>
+  ) : (
+    `kolumn ${letter}, utan rubrik (normalt ${header})`
+  );
 }
 
-/** Varnar om CAL_DELIVERY / N/A_FOR_PANEL_BUILDER saknas eller har värden som inte går att tolka. */
-function FlagWarnings({ flagColumns }) {
-  if (!flagColumns) {
+const FLAG_TEXT = { calDelivery: 'levererad av CAL', na: 'N/A för panelbyggare' };
+const FLAG_NAME = { calDelivery: 'CAL levererar', na: 'N/A för panelbyggare' };
+
+/** Varnar om J/K är tomma, har värden som inte är Sant/Falskt, eller om kolumnerna verkar ha flyttats. */
+function FlagWarnings({ project, stats }) {
+  if (project.flagRule !== FLAG_RULE) {
+    // Lästes in när appen letade efter rubrikerna – en annan rubrik i J/K gav då inga markeringar.
+    const affected = stats.cal === 0 || stats.na === 0;
     return (
-      <p className="small muted">
-        Underlaget lästes in med en äldre version av appen. Läs in Excel-filen igen för att se vilka kolumner som används för{' '}
-        <code>CAL_DELIVERY</code> och <code>N/A_FOR_PANEL_BUILDER</code>.
+      <p className={affected ? 'alert warn small flag-warn' : 'small muted'}>
+        Underlaget lästes in med en äldre version av appen, som letade efter rubrikerna <code>CAL_DELIVERY</code> och{' '}
+        <code>N/A_FOR_PANEL_BUILDER</code>. Läs in Excel-filen igen – nu läses CAL levererar alltid från kolumn J och N/A från kolumn K, oavsett
+        rubrik.
       </p>
     );
   }
   const items = [];
-  for (const [field, name] of Object.entries(FLAG_COLUMNS)) {
-    const info = flagColumns[field];
-    if (!info) {
+  for (const [field, def] of Object.entries(FLAG_COLUMNS)) {
+    const info = project.flagColumns[field];
+    const where = info.header ? `Kolumn ${def.letter} (${info.header})` : `Kolumn ${def.letter}`;
+    if (info.filledRows === 0) {
       items.push(
-        <li key={field}>
-          Hittade ingen kolumn med rubriken <code>{name}</code> i filen. Ingen rad räknas därför som {field === 'calDelivery' ? 'levererad av CAL' : 'N/A för panelbyggare'}, och
-          filtret för dem i Artikellistan har inget att visa. Kontrollera rubriken i Excel-filen och läs in den igen.
+        <li key={`${field}-tom`}>
+          Kolumn {def.letter} är tom. Ingen rad räknas därför som {FLAG_TEXT[field]}.
         </li>,
       );
     } else if (info.unknownRows > 0) {
+      const mostly = info.unknownRows > info.filledRows / 2;
       items.push(
-        <li key={field}>
-          Kolumn {info.letter} (<code>{info.header}</code>) har {info.unknownRows} {info.unknownRows === 1 ? 'rad' : 'rader'} med värden som inte går att tolka som
-          Sant/Falskt: {info.unknown.map((u) => `”${u.value}” (${u.count})`).join(', ')}. De räknas som Falskt.
+        <li key={`${field}-okänd`}>
+          {where} har {info.unknownRows} {info.unknownRows === 1 ? 'rad' : 'rader'} med värden som inte går att tolka som Sant/Falskt:{' '}
+          {info.unknown.map((u) => `”${u.value}” (${u.count})`).join(', ')}. De räknas som Falskt.
+          {mostly && ` Står ${def.header} verkligen i kolumn ${def.letter} i den här filen?`}
+        </li>,
+      );
+    }
+    if (info.usualHeaderIn) {
+      items.push(
+        <li key={`${field}-flyttad`}>
+          Rubriken <code>{def.header}</code> står i kolumn {info.usualHeaderIn}, men {FLAG_NAME[field]} läses från kolumn {def.letter}. Har kolumnerna flyttats i
+          Excel-filen?
         </li>,
       );
     }

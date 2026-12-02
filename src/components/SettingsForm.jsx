@@ -69,10 +69,11 @@ export default function SettingsForm({ settings, setSettings, compact = false })
           <div className="field span-2">
             <span className="field-label">Specialrader i underlaget</span>
             <Toggle checked={settings.includeNA} onChange={setBool('includeNA')}>
-              Ta med rader markerade <code>N/A_FOR_PANEL_BUILDER</code> (normalt kablar och fältutrustning som inte byggs in)
+              Ta med rader som är N/A för panelbyggare (kolumn K, <code>N/A_FOR_PANEL_BUILDER</code> – normalt kablar och fältutrustning som inte
+              byggs in)
             </Toggle>
             <Toggle checked={settings.priceCalDelivery} onChange={setBool('priceCalDelivery')}>
-              Ta betalt för material som CAL levererar (<code>CAL_DELIVERY</code>). Monteringstiden räknas alltid.
+              Ta betalt för material som CAL levererar (kolumn J, <code>CAL_DELIVERY</code>). Monteringstiden räknas alltid.
             </Toggle>
           </div>
         </>
