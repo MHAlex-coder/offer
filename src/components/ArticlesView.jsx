@@ -14,6 +14,18 @@ const SORTERS = {
   total: (a, p) => (p[a.key]?.price ?? 0) * a.qty,
 };
 
+/** "(77 rader)" efter en kryssruta – eller att underlaget inte har några sådana rader. */
+function FlagCount({ n, total, missingColumn }) {
+  const text = missingColumn
+    ? 'kolumnen saknas i underlaget'
+    : total === 0
+      ? 'inga i underlaget'
+      : n === 0
+        ? 'inga i valda skåp'
+        : `${fmtNum(n)} ${n === 1 ? 'rad' : 'rader'}`;
+  return <span className={`toggle-count ${total === 0 ? 'is-empty' : ''}`}>({text})</span>;
+}
+
 /** Grossistlistan: alla artiklar sammanslagna med totalt antal över valda skåp. */
 export default function ArticlesView({ project, prices, setPrice, minuteOverrides, setMinuteOverride, settings, notify, initialOnlyMissing = false }) {
   const rows = project.rows;
@@ -61,6 +73,19 @@ export default function ArticlesView({ project, prices, setPrice, minuteOverride
     }
     return { value, missing, excluded, rowsCollapsed: articles.reduce((s, a) => s + a.rowCount, 0) };
   }, [articles, prices]);
+  // Hur många rader kryssrutorna lägger till – visar direkt om underlaget har några CAL-/N/A-rader alls.
+  const flagCounts = useMemo(() => {
+    const c = { cal: 0, na: 0, calTotal: 0, naTotal: 0 };
+    for (const r of rows) {
+      if (r.calDelivery) c.calTotal++;
+      if (r.na) c.naTotal++;
+    }
+    for (const r of filterRows(rows, fA, fB)) {
+      if (r.calDelivery && (!r.na || includeNA)) c.cal++;
+      if (r.na && (!r.calDelivery || includeCal)) c.na++;
+    }
+    return c;
+  }, [rows, fA, fB, includeCal, includeNA]);
   const firstExcluded = articles.findIndex((a) => a.exclusion);
   const colCount = manualTime ? 7 : 8;
 
@@ -94,15 +119,22 @@ export default function ArticlesView({ project, prices, setPrice, minuteOverride
         </CabinetFilter>
         <div className="toggles">
           <Toggle checked={includeCal} onChange={setIncludeCal}>
-            Visa material som CAL levererar
+            Visa material som CAL levererar{' '}
+            <FlagCount n={flagCounts.cal} total={flagCounts.calTotal} missingColumn={project.flagColumns?.calDelivery === null} />
           </Toggle>
           <Toggle checked={includeNA} onChange={setIncludeNA}>
-            Visa N/A för panelbyggare
+            Visa N/A för panelbyggare <FlagCount n={flagCounts.na} total={flagCounts.naTotal} missingColumn={project.flagColumns?.na === null} />
           </Toggle>
           <Toggle checked={onlyMissing} onChange={setOnlyMissing}>
             Bara artiklar utan pris
           </Toggle>
         </div>
+        {(settings.priceCalDelivery || settings.includeNA) && (
+          <p className="toggle-note">
+            Enligt Inställningar tas {[settings.priceCalDelivery && 'material som CAL levererar', settings.includeNA && 'N/A-rader'].filter(Boolean).join(' och ')} med
+            i offertpriset. När de visas hamnar de därför bland övriga artiklar och behöver pris – de grås inte ut.
+          </p>
+        )}
       </section>
 
       <section className="card flush">

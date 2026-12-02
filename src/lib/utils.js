@@ -16,9 +16,22 @@ export function cleanStr(value) {
   return String(value).trim();
 }
 
+// Sant/Falskt i kolumner som CAL_DELIVERY: svenska, engelska och tyska ord samt kryss och bockar.
+const TRUE_TEXT = /^(true|sant|ja|j|yes|y|x|1|wahr|on|✓|✔|☑|☒)$/i;
+const FALSE_TEXT = /^(false|falskt|falsk|nej|n|no|0|falsch|off|-|☐)?$/i;
+const cleanFlag = (value) => cleanStr(value).replace(/[​-‍⁠﻿]/g, '');
+
 export function parseBool(value) {
+  return flagValue(value) === true;
+}
+
+/** true eller false för värden som går att tolka (tom cell = false), annars null. */
+export function flagValue(value) {
   if (typeof value === 'boolean') return value;
-  return /^(true|sant|ja|yes|x|1)$/i.test(cleanStr(value));
+  const s = cleanFlag(value);
+  if (TRUE_TEXT.test(s)) return true;
+  if (FALSE_TEXT.test(s)) return false;
+  return null;
 }
 
 /**

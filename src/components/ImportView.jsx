@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { parseComponentsFile, uniqueArticles } from '../lib/components.js';
+import { FLAG_COLUMNS, parseComponentsFile, uniqueArticles } from '../lib/components.js';
 import { groupByCabinet } from '../lib/calc.js';
 import { FileDrop } from './common.jsx';
 import { fmtNum } from '../lib/utils.js';
@@ -106,10 +106,12 @@ export default function ImportView({ project, setProject, goTo, notify, onOpenWo
           )}
           <ul className="notes">
             <li>
-              <strong>{stats.cal}</strong> rader levereras av CAL (<code>CAL_DELIVERY</code>, kolumn J): ingen materialkostnad, men monteringstid räknas. Visas utgråade och räknas inte som ”saknar pris”.
+              <strong>{stats.cal}</strong> rader levereras av CAL ({colName(project.flagColumns, 'calDelivery')}, {colWhere(project.flagColumns, 'calDelivery', 'J')}): ingen
+              materialkostnad, men monteringstid räknas. Visas utgråade och räknas inte som ”saknar pris”.
             </li>
             <li>
-              <strong>{stats.na}</strong> rader är markerade <code>N/A_FOR_PANEL_BUILDER</code> (kolumn K) och tas inte med i offertpriset. Visas utgråade (kan ändras under Inställningar).
+              <strong>{stats.na}</strong> rader är markerade {colName(project.flagColumns, 'na')} ({colWhere(project.flagColumns, 'na', 'K')}) och tas inte med i
+              offertpriset. Visas utgråade (kan ändras under Inställningar).
             </li>
             {stats.unknownQty > 0 && (
               <li>
@@ -122,6 +124,7 @@ export default function ImportView({ project, setProject, goTo, notify, onOpenWo
               </li>
             )}
           </ul>
+          <FlagWarnings flagColumns={project.flagColumns} />
           <div className="next-steps">
             <Step n="1" title="Priser" text="Läs in grossisternas prisfiler som Excel, PDF eller bild." onClick={() => goTo('prices')} />
             <Step n="2" title="Artikellista" text="Alla artiklar med antal och pris – exportera listan till grossisten." onClick={() => goTo('articles')} />
@@ -130,6 +133,52 @@ export default function ImportView({ project, setProject, goTo, notify, onOpenWo
           </div>
         </section>
       )}
+    </div>
+  );
+}
+
+/** Rubriken som faktiskt användes vid inläsningen, t.ex. CAL_DELIVERY. */
+const colName = (flagColumns, field) => <code>{flagColumns?.[field]?.header || FLAG_COLUMNS[field]}</code>;
+
+/** "kolumn J" – eller att kolumnen saknas. Äldre inläsningar vet inte vilken kolumn som användes. */
+function colWhere(flagColumns, field, usualLetter) {
+  if (!flagColumns) return `kolumn ${usualLetter}`;
+  return flagColumns[field] ? `kolumn ${flagColumns[field].letter}` : 'kolumnen saknas i filen';
+}
+
+/** Varnar om CAL_DELIVERY / N/A_FOR_PANEL_BUILDER saknas eller har värden som inte går att tolka. */
+function FlagWarnings({ flagColumns }) {
+  if (!flagColumns) {
+    return (
+      <p className="small muted">
+        Underlaget lästes in med en äldre version av appen. Läs in Excel-filen igen för att se vilka kolumner som används för{' '}
+        <code>CAL_DELIVERY</code> och <code>N/A_FOR_PANEL_BUILDER</code>.
+      </p>
+    );
+  }
+  const items = [];
+  for (const [field, name] of Object.entries(FLAG_COLUMNS)) {
+    const info = flagColumns[field];
+    if (!info) {
+      items.push(
+        <li key={field}>
+          Hittade ingen kolumn med rubriken <code>{name}</code> i filen. Ingen rad räknas därför som {field === 'calDelivery' ? 'levererad av CAL' : 'N/A för panelbyggare'}, och
+          filtret för dem i Artikellistan har inget att visa. Kontrollera rubriken i Excel-filen och läs in den igen.
+        </li>,
+      );
+    } else if (info.unknownRows > 0) {
+      items.push(
+        <li key={field}>
+          Kolumn {info.letter} (<code>{info.header}</code>) har {info.unknownRows} {info.unknownRows === 1 ? 'rad' : 'rader'} med värden som inte går att tolka som
+          Sant/Falskt: {info.unknown.map((u) => `”${u.value}” (${u.count})`).join(', ')}. De räknas som Falskt.
+        </li>,
+      );
+    }
+  }
+  if (!items.length) return null;
+  return (
+    <div className="alert warn small flag-warn">
+      <ul className="plain-list">{items}</ul>
     </div>
   );
 }

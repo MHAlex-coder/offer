@@ -509,6 +509,35 @@ tr.is-excluded .desc-input {
   flex-wrap: wrap;
   margin-top: 12px;
 }
+.toggle-count {
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+.toggle-count.is-empty {
+  color: var(--warn);
+}
+.toggle-note {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: var(--text-2);
+}
+.plain-list {
+  margin: 0;
+  padding-left: 18px;
+}
+.alert.flag-warn {
+  margin: 0 0 16px;
+}
+.plain-list li + li {
+  margin-top: 4px;
+}
+.app-footer {
+  margin-top: auto;
+  padding: 10px 24px 14px;
+  text-align: center;
+  font-size: 11px;
+  color: var(--text-3);
+}
 .settings-form {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

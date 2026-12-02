@@ -26,6 +26,14 @@ const ROW_FIELDS = ['id', 'excelRow', 'a', 'b', 'name', 'qty', 'qtyUnknown', 'ty
 const slimRow = (r) => Object.fromEntries(ROW_FIELDS.map((f) => [f, r[f]]));
 const EMPTY_META = { number: '', customer: '', project: '', note: '' };
 
+// Versionen är tiden då appen byggdes (vite.config.js), t.ex. "version 2026-12-02 17:05".
+/* global __APP_BUILT__ */
+const APP_VERSION = import.meta.env.DEV
+  ? 'lokal utvecklingsversion'
+  : typeof __APP_BUILT__ === 'string'
+    ? `version ${new Date(__APP_BUILT__).toLocaleString('sv-SE', { dateStyle: 'short', timeStyle: 'short' })}`
+    : 'okänd version';
+
 /** Laddar ner en textfil (används när webbläsaren inte kan visa en spara-dialog). */
 function downloadText(text, fileName) {
   const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
@@ -398,6 +406,10 @@ export default function App() {
           </>
         )}
       </main>
+
+      <footer className="app-footer no-print">
+        Offertverktyg · {APP_VERSION} · underlag, priser och inställningar sparas i den här webbläsaren
+      </footer>
 
       {pendingOpen && (
         <OpenWorkDialog
