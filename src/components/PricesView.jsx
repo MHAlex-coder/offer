@@ -96,14 +96,16 @@ function combineSelections(imports, index, rule) {
     for (const e of sel.entries) own.set(e.key, e);
     for (const [key, e] of own) {
       if (!perKey.has(key)) perKey.set(key, []);
-      perKey.get(key).push({ price: e.price, source: e.source ?? imp.fileName, id: imp.id });
+      // Leverantör och artikelnummer för inköp följer med priset (finns för Sammanställning av offerter).
+      perKey.get(key).push({ ...e, source: e.source ?? imp.fileName, id: imp.id });
     }
   }
   const entries = [];
   const conflicts = [];
   for (const [key, list] of perKey) {
     const pick = rule === 'lowest' ? list.reduce((a, b) => (b.price < a.price ? b : a)) : list[list.length - 1];
-    entries.push({ key, price: pick.price, source: pick.source });
+    const { id: _id, ...entry } = pick;
+    entries.push({ ...entry, key });
     if (list.length > 1 && new Set(list.map((x) => x.price)).size > 1) conflicts.push({ key, list, pick });
   }
   const aliases = Object.assign({}, ...imports.map((imp) => selectionOf(imp, index).aliases));

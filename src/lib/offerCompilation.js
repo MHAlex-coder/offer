@@ -24,6 +24,7 @@ const COLUMNS = {
   supplier: ['leverantör', 'leverantor'],
   brand: ['fabrikat', 'tillverkare'],
   supplierNo: ['leverantörensartnr', 'leverantörensartikelnr', 'leverantörensartikelnummer', 'levartnr'],
+  ownNo: ['egetartnr', 'egetartikelnr', 'egetartikelnummer', 'egetnr', 'egnaartnr'],
   name: ['typbenämning', 'typochbenämning', 'benämning'],
   qty: ['antal'],
   unit: ['enhet'],
@@ -144,6 +145,7 @@ export function parseOfferRows(aoa, { headerIdx, map }, rowOffset = 0, sheet = {
       supplier: cleanStr(get(row, 'supplier')) || '(okänd leverantör)',
       brand: cleanStr(get(row, 'brand')),
       supplierNo: cleanStr(supplierNo),
+      ownNo: cleanStr(get(row, 'ownNo')),
       name: cleanStr(get(row, 'name')),
       qty: pureNumber(get(row, 'qty')),
       unit: cleanStr(get(row, 'unit')),
@@ -227,7 +229,16 @@ export function offersSelection(state) {
     const pick = chooseOffer(offers, state.rule, state.choice?.[key]);
     picks.set(key, pick);
     if (!pick || state.excluded?.[key]) continue;
-    entries.push({ key, price: pick.unitPrice, source: `${state.fileName} · ${pick.supplier}` });
+    entries.push({
+      key,
+      price: pick.unitPrice,
+      source: `${state.fileName} · ${pick.supplier}`,
+      // För inköp: leverantören och dess artikelnummer från den valda raden. Eget artikelnummer
+      // gäller artikeln, så det hämtas från en annan rad om den valda saknar det.
+      supplier: pick.supplier,
+      supplierNo: pick.supplierNo,
+      ownNo: pick.ownNo || offers.find((o) => o.ownNo)?.ownNo || '',
+    });
   }
   const aliases = {};
   for (const r of rows) if (r.matchedBy === 'manual' && !state.excluded?.[r.key]) for (const t of r.aliasTokens) aliases[t] = r.key;

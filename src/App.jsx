@@ -24,6 +24,9 @@ const TABS = [
 // Fält som sparas för varje rad i ett genererat skåp.
 const ROW_FIELDS = ['id', 'excelRow', 'a', 'b', 'name', 'qty', 'qtyUnknown', 'type', 'artNo', 'manufacturer', 'description', 'calNo', 'calDelivery', 'na', 'key'];
 const slimRow = (r) => Object.fromEntries(ROW_FIELDS.map((f) => [f, r[f]]));
+
+/** Leverantör, leverantörens och eget artikelnummer (från Sammanställning av offerter) – bara ifyllda fält. */
+const purchaseInfo = (p) => Object.fromEntries(['supplier', 'supplierNo', 'ownNo'].filter((f) => p?.[f]).map((f) => [f, p[f]]));
 const EMPTY_META = { number: '', customer: '', project: '', note: '' };
 
 // Versionen är tiden då appen byggdes (vite.config.js), t.ex. "version 2026-12-02 17:05".
@@ -108,7 +111,8 @@ export default function App() {
       setPrices((p) => {
         const next = { ...p };
         if (price === null || price === undefined) delete next[key];
-        else next[key] = { price, source: 'Manuellt', updatedAt: new Date().toISOString() };
+        // Ett eget pris behåller leverantör och artikelnummer för inköp.
+        else next[key] = { ...purchaseInfo(p[key]), price, source: 'Manuellt', updatedAt: new Date().toISOString() };
         return next;
       }),
     [setPrices],
@@ -119,7 +123,7 @@ export default function App() {
       setPrices((p) => {
         const next = { ...p };
         const now = new Date().toISOString();
-        for (const e of entries) next[e.key] = { price: e.price, source: e.source ?? source, updatedAt: now };
+        for (const e of entries) next[e.key] = { price: e.price, source: e.source ?? source, updatedAt: now, ...purchaseInfo(e) };
         return next;
       });
       if (newAliases && Object.keys(newAliases).length) setAliases((a) => ({ ...a, ...newAliases }));

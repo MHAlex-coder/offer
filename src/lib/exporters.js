@@ -197,8 +197,9 @@ export function buildQuoteWorkbook(items, meta, settings, ctx) {
   headers.forEach((h, c) => off.set(headerRow, c, txt(h)));
 
   /* ------------------------ Materialunderlag: layout ----------------------- */
-  const M = { nr: 0, skap: 1, ben: 2, id: 3, art: 4, tillv: 5, besk: 6, antal: 7, pris: 8, summa: 9, anm: 10 };
-  let next = 11;
+  // Leverantör, Lev. art.nr och Eget art.nr kommer från prisfilen (Sammanställning av offerter) – för inköp.
+  const M = { nr: 0, skap: 1, ben: 2, id: 3, art: 4, tillv: 5, lev: 6, levNr: 7, eget: 8, besk: 9, antal: 10, pris: 11, summa: 12, anm: 13 };
+  let next = 14;
   if (!manual) {
     M.komp = next++;
     M.min = next++;
@@ -207,7 +208,22 @@ export function buildQuoteWorkbook(items, meta, settings, ctx) {
   M.rader = next;
 
   const mat = sheetWriter();
-  const mHeaders = ['Nr', 'Skåp', 'Benämning', 'ID', 'Artikelnr', 'Tillverkare', 'Beskrivning', 'Antal per skåp', 'Pris/st', 'Summa per skåp', 'Anm.'];
+  const mHeaders = [
+    'Nr',
+    'Skåp',
+    'Benämning',
+    'ID',
+    'Artikelnr',
+    'Tillverkare',
+    'Leverantör',
+    'Lev. art.nr',
+    'Eget art.nr',
+    'Beskrivning',
+    'Antal per skåp',
+    'Pris/st',
+    'Summa per skåp',
+    'Anm.',
+  ];
   if (!manual) mHeaders.push('Komponenter', 'Min/st', 'Tid (min)');
   mHeaders.push('Excel-rader');
   mHeaders.forEach((h, c) => mat.set(0, c, txt(h)));
@@ -236,6 +252,10 @@ export function buildQuoteWorkbook(items, meta, settings, ctx) {
       mat.set(mr, M.besk, txt(shownDescription(a)));
       mat.set(mr, M.antal, num(a.qty));
       if (priced) {
+        const entry = ctx.prices?.[a.key];
+        mat.set(mr, M.lev, txt(entry?.supplier));
+        mat.set(mr, M.levNr, txt(entry?.supplierNo));
+        mat.set(mr, M.eget, txt(entry?.ownNo));
         const id = idOf.get(a.key);
         const idCell = ref(mr, M.id);
         const lookup = `INDEX(Priser!$F:$F,MATCH(${idCell},Priser!$A:$A,0))`;
@@ -329,7 +349,10 @@ export function buildQuoteWorkbook(items, meta, settings, ctx) {
 
   /* --------------------------------- Priser -------------------------------- */
   const pri = sheetWriter();
-  ['ID', 'Artikelnr', 'Typ', 'Tillverkare', 'Beskrivning', 'Pris/st', 'Källa', 'Status'].forEach((h, c) => pri.set(0, c, txt(h)));
+  // Pris/st måste stå kvar i kolumn F – Materialunderlag hämtar priset därifrån.
+  ['ID', 'Artikelnr', 'Typ', 'Tillverkare', 'Beskrivning', 'Pris/st', 'Källa', 'Status', 'Leverantör', 'Lev. art.nr', 'Eget art.nr'].forEach((h, c) =>
+    pri.set(0, c, txt(h)),
+  );
   priceArticles.forEach((a, i) => {
     const pr = i + 1;
     const entry = ctx.prices?.[a.key];
@@ -342,12 +365,15 @@ export function buildQuoteWorkbook(items, meta, settings, ctx) {
     pri.set(pr, 5, price !== null ? num(price, FMT.kr2) : null);
     pri.set(pr, 6, txt(entry ? `${entry.source || ''}${entry.updatedAt ? ` ${entry.updatedAt.slice(0, 10)}` : ''}`.trim() : ''));
     pri.set(pr, 7, fx(`IF(ISBLANK(${ref(pr, 5)}),"Pris saknas","")`, price === null ? 'Pris saknas' : ''));
+    pri.set(pr, 8, txt(entry?.supplier));
+    pri.set(pr, 9, txt(entry?.supplierNo));
+    pri.set(pr, 10, txt(entry?.ownNo));
   });
 
   const wsOffert = off.finish([6, 22, 32, 8, 12, 12, 16, 12, 16, 16, 16, 18, 14, 8, 12, 16]);
-  const wsPriser = pri.finish([8, 22, 22, 22, 60, 14, 28, 14]);
-  const wsMat = mat.finish([5, 22, 28, 7, 22, 20, 55, 10, 14, 16, 34, ...(manual ? [] : [12, 9, 10]), 22]);
-  wsPriser['!autofilter'] = { ref: `A1:H${priceArticles.length + 1}` };
+  const wsPriser = pri.finish([8, 22, 22, 22, 60, 14, 28, 14, 18, 16, 14]);
+  const wsMat = mat.finish([5, 22, 28, 7, 22, 20, 18, 16, 14, 55, 10, 14, 16, 34, ...(manual ? [] : [12, 9, 10]), 22]);
+  wsPriser['!autofilter'] = { ref: `A1:K${priceArticles.length + 1}` };
   wsMat['!autofilter'] = { ref: `A1:${col(M.rader)}${mr}` };
 
   const wb = XLSX.utils.book_new();
